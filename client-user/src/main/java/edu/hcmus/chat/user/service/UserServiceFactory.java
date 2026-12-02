@@ -14,7 +14,7 @@ public final class UserServiceFactory {
     // =========================================================================
     public static final boolean USE_MOCK_DATA = true;
 
-    private static final AuthService AUTH_SERVICE = new MockAuthService();
+    private static final AuthService AUTH_SERVICE = new AuthServiceImplement();
     private static final ChatService CHAT_SERVICE = new MockChatService();
     private static final FriendService FRIEND_SERVICE = new MockFriendService();
 
