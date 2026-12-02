@@ -172,7 +172,7 @@ public class FriendManagementPanel extends JPanel {
             if (selectedRow >= 0) {
                 int reqId = (int) requestsTableModel.getValueAt(selectedRow, 0);
                 friendService.acceptFriendRequest(reqId);
-                requestsTableModel.removeRow(selectedRow);
+                loadData();
                 JOptionPane.showMessageDialog(this, "Đã chấp nhận lời mời kết bạn!", "Thông báo", JOptionPane.INFORMATION_MESSAGE);
             }
         });
