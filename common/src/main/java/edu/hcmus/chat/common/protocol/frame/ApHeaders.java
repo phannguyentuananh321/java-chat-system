@@ -23,7 +23,8 @@ public class ApHeaders {
         if (value == null || hasLineBreak(value)) {
             throw new IllegalArgumentException("Header value must be one line: " + name);
         }
-        entries.put(name.toLowerCase(), new String[]{name.trim(), value.trim()});
+        String cleanName = name.trim(); // "-Name : value" is the same header as "-Name: value"
+        entries.put(cleanName.toLowerCase(), new String[]{cleanName, value.trim()});
         return this;
     }
 
@@ -35,7 +36,7 @@ public class ApHeaders {
      * Returns null when the header is missing.
      */
     public String get(String name) {
-        String[] entry = entries.get(name.toLowerCase());
+        String[] entry = entries.get(name.trim().toLowerCase());
         return entry == null ? null : entry[1];
     }
 
@@ -51,11 +52,11 @@ public class ApHeaders {
     }
 
     public boolean has(String name) {
-        return entries.containsKey(name.toLowerCase());
+        return entries.containsKey(name.trim().toLowerCase());
     }
 
     public void remove(String name) {
-        entries.remove(name.toLowerCase());
+        entries.remove(name.trim().toLowerCase());
     }
 
     /**
