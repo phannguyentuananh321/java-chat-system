@@ -6,6 +6,7 @@ import edu.hcmus.chat.common.model.AccountStatus;
 import edu.hcmus.chat.common.model.GenderType;
 import edu.hcmus.chat.common.model.User;
 import edu.hcmus.chat.common.model.UserRole;
+import org.mindrot.jbcrypt.BCrypt;
 import edu.hcmus.chat.common.model.UserSession;
 
 import java.nio.charset.StandardCharsets;
@@ -232,23 +233,10 @@ public class UserService {
     }
 
     /**
-     * SHA-256 in hex, the same format as script/seed_data.sql, so seeded and
-     * admin-created passwords work the same way at login. No salt yet: BCrypt
-     * would be stronger but has to be agreed with the login side first.
+     * BCrypt with random salt (cost 12), matching client-user login and script/seed_data.sql.
      */
     static String hashPassword(String password) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(password.getBytes(StandardCharsets.UTF_8));
-            StringBuilder hex = new StringBuilder();
-            for (byte b : hash) {
-                hex.append(String.format("%02x", b));
-            }
-            return hex.toString();
-        } catch (NoSuchAlgorithmException e) {
-            // every JVM must ship SHA-256, so this can't really happen
-            throw new IllegalStateException(e);
-        }
+        return BCrypt.hashpw(password, BCrypt.gensalt(12));
     }
 
     private static ServiceException databaseError(SQLException e) {

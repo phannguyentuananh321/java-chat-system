@@ -25,7 +25,11 @@ public class AuthServiceImplement implements AuthService {
             return false;
         }
 
-        return BCrypt.checkpw(password, user.passwordHash());
+        try {
+            return BCrypt.checkpw(password, user.passwordHash());
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     @Override
@@ -84,7 +88,11 @@ public class AuthServiceImplement implements AuthService {
             return false;
         }
 
-        if (!BCrypt.checkpw(oldPassword, user.passwordHash())) {
+        try {
+            if (!BCrypt.checkpw(oldPassword, user.passwordHash())) {
+                return false;
+            }
+        } catch (IllegalArgumentException e) {
             return false;
         }
 
