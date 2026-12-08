@@ -16,7 +16,7 @@ public final class UserServiceFactory {
 
     private static final AuthService AUTH_SERVICE = new AuthServiceImplement();
     private static final ChatService CHAT_SERVICE = new MockChatService();
-    private static final FriendService FRIEND_SERVICE = new MockFriendService();
+    private static final FriendService FRIEND_SERVICE = new FriendServiceImplement();
 
     private UserServiceFactory() {}
 

@@ -1,0 +1,205 @@
+package edu.hcmus.chat.user.dao;
+
+import edu.hcmus.chat.user.ui.DummyUserData.DummyFriend;
+import edu.hcmus.chat.user.ui.DummyUserData.DummyFriendRequest;
+import java.sql.*;
+import java.util.ArrayList;
+import java.util.List;
+
+public class FriendDaoImplement implements FriendDao {
+    @Override 
+    public List<DummyFriend> findFriendsByUserId(int currentUserId) {
+        List<DummyFriend> friends = new ArrayList<>();
+        String sql = """
+        SELECT u.user_id, u.username, u.full_name, u.email,
+               EXISTS (
+                SELECT 1 FROM user_sessions s
+                WHERE s.user_id = u.user_id AND s.logout_at IS NULL
+               ) AS is_online
+            FROM friendships f
+            JOIN users u ON u.user_id = CASE WHEN f.user_low_id = ? THEN f.user_high_id ELSE f.user_low_id END
+            WHERE (f.user_low_id = ? OR f.user_high_id = ?) AND u.deleted_at IS NULL
+            ORDER BY u.full_name
+        """;
+
+        try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, currentUserId);
+            stmt.setInt(2, currentUserId);
+            stmt.setInt(3, currentUserId);
+
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    friends.add(new DummyFriend(
+                            rs.getInt("user_id"),
+                            rs.getString("username"),
+                            rs.getString("full_name"),
+                            rs.getString("email"),
+                            rs.getBoolean("is_online")
+                    ));
+                }
+            }
+        }
+        catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return friends;
+    }
+
+    @Override 
+    public List<DummyFriendRequest> findPendingRequestsByReceiverId(int currentUserId) {
+        List<DummyFriendRequest> requests = new ArrayList<>();
+        String sql = """
+        SELECT fr.request_id, u.user_id AS sender_id, u.full_name, u.email, DATE_FORMAT(fr.created_at, '%d/%m/%Y %H:%i') AS request_time
+        FROM friend_requests fr
+        JOIN users u ON u.user_id = fr.sender_id
+        WHERE fr.receiver_id = ? AND fr.status = 'PENDING' AND u.deleted_at IS NULL
+        ORDER BY fr.created_at DESC
+        """;
+
+        try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, currentUserId);
+
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    requests.add(new DummyFriendRequest(
+                            rs.getInt("request_id"),
+                            rs.getInt("sender_id"),
+                            rs.getString("full_name"),
+                            rs.getString("email"),
+                            rs.getString("request_time")
+                    ));
+                }
+            }
+        }
+        catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return requests;
+    }
+
+    @Override 
+    public Integer findUserIdByUsername(String username) {
+        String sql = "SELECT user_id FROM users WHERE username = ? AND deleted_at IS NULL";
+        try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setString(1, username);
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getInt("user_id");
+                }
+            }
+        }
+        catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return null;
+    }
+
+    @Override
+    public boolean insertFriendRequest(int senderId, int receiverId) {
+        String sql = "INSERT INTO friend_requests (sender_id, receiver_id, status) VALUES (?, ?, 'PENDING')";
+        try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, senderId);
+            stmt.setInt(2, receiverId);
+            return stmt.executeUpdate() > 0;
+        }
+        catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    @Override
+    public boolean acceptFriendRequest(int requestId, int currentUserId) {
+        String findSql = "SELECT sender_id FROM friend_requests WHERE request_id = ? AND receiver_id = ? AND status = 'PENDING'";
+        String updateSql = "UPDATE friend_requests SET status = 'ACCEPTED', responded_at = CURRENT_TIMESTAMP WHERE request_id = ?";
+        String insertSql = "INSERT IGNORE INTO friendships (user_low_id, user_high_id) VALUES (?, ?)";
+
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try (PreparedStatement findStmt = conn.prepareStatement(findSql)) {
+                findStmt.setInt(1, requestId);
+                findStmt.setInt(2, currentUserId);
+
+                int senderId;
+                try (ResultSet rs = findStmt.executeQuery()) {
+                    if (!rs.next()) {
+                        conn.rollback();
+                        return false;
+                    }
+                    senderId = rs.getInt("sender_id");
+                }
+
+                try (PreparedStatement updateStmt = conn.prepareStatement(updateSql)) {
+                    updateStmt.setInt(1, requestId);
+                    updateStmt.executeUpdate();
+                }
+
+                int lowId = Math.min(senderId, currentUserId);
+                int highId = Math.max(senderId, currentUserId);
+                try (PreparedStatement insertStmt = conn.prepareStatement(insertSql)) {
+                    insertStmt.setInt(1, lowId);
+                    insertStmt.setInt(2, highId);
+                    insertStmt.executeUpdate();
+                }
+
+                conn.commit();
+                return true;
+            }
+            catch (SQLException e) {
+                conn.rollback();
+                e.printStackTrace();
+                return false;
+            }
+        }
+        catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    @Override 
+    public boolean rejectFriendRequest(int requestId, int currentUserId) {
+        String sql = "UPDATE friend_requests SET status = 'REJECTED', responded_at = CURRENT_TIMESTAMP WHERE request_id = ? AND receiver_id = ? AND status = 'PENDING'";
+        try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, requestId);
+            stmt.setInt(2, currentUserId);
+            return stmt.executeUpdate() > 0;
+        }
+        catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    @Override 
+    public boolean deleteFriendship(int userId1, int userId2) {
+        int lowId = Math.min(userId1, userId2);
+        int highId = Math.max(userId1, userId2);
+        String sql = "DELETE FROM friendships WHERE user_low_id = ? AND user_high_id = ?";
+        try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, lowId);
+            stmt.setInt(2, highId);
+            return stmt.executeUpdate() > 0;
+        }
+        catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    @Override 
+    public boolean insertUserBlock(int blockerId, int blockedId) {
+        String sql = "INSERT IGNORE INTO user_blocks (blocker_id, blocked_id) VALUES (?, ?)";
+        try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, blockerId);
+            stmt.setInt(2, blockedId);
+            return stmt.executeUpdate() > 0;
+        }
+        catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+}
+
+
