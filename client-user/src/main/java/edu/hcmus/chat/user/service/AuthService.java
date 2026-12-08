@@ -14,4 +14,6 @@ public interface AuthService {
     boolean register(String username, String password, String fullName, String email, String address, LocalDate dateOfBirth, GenderType gender);
 
     boolean resetPassword(String email);
+
+    boolean changePassword(String username, String oldPassword, String newPassword);
 }

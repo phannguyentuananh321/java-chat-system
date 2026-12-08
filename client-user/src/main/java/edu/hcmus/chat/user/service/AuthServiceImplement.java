@@ -59,11 +59,6 @@ public class AuthServiceImplement implements AuthService {
         return userDao.insertUser(newUser, passwordHash);
     }
 
-    @Override 
-    public boolean resetPassword(String email) {
-        return email != null && email.contains("@");
-    }
-
     private String hashPassword(String password) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -78,5 +73,39 @@ public class AuthServiceImplement implements AuthService {
         } catch (NoSuchAlgorithmException e) {
             throw new RuntimeException("Không tìm thấy thuật toán băm SHA-256", e);
         }
+    }
+
+    @Override 
+    public boolean resetPassword(String email) {
+        if (email == null || email.trim().isEmpty() || !email.contains("@")) {
+            return false;
+        }
+        String tempPassword = "Reset@" + (int) (Math.random() * 9000 + 1000);
+        String passwordHash = hashPassword(tempPassword);
+        boolean success = userDao.updatePasswordByEmail(email.trim(), passwordHash);
+        if (success) {
+            System.out.println(">>> Mật khẩu mới của " + email.trim() + " là: " + tempPassword);
+        }
+        return success;
+    }
+
+    @Override 
+    public boolean changePassword(String username, String oldPassword, String newPassword) {
+        if (username == null || username.trim().isEmpty()
+                || oldPassword == null || oldPassword.isEmpty()
+                || newPassword == null || newPassword.isEmpty()) {
+            return false;
+        }
+
+        User user = userDao.findByUsername(username.trim());
+        if (user == null || user.accountStatus() == AccountStatus.LOCKED) {
+            return false;
+        }
+
+        if (!hashPassword(oldPassword).equalsIgnoreCase(user.passwordHash())) {
+            return false;
+        }
+
+        return userDao.updatePasswordByUsername(username.trim(), hashPassword(newPassword));
     }
 }
