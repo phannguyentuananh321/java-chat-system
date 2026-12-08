@@ -144,5 +144,8 @@ public class CreateGroupDialog extends JDialog {
             JOptionPane.showMessageDialog(this, "Đã tạo nhóm \"" + groupName + "\" thành công với " + selectedUserIds.size() + " thành viên!", "Thành công", JOptionPane.INFORMATION_MESSAGE);
             dispose();
         }
+        else {
+            JOptionPane.showMessageDialog(this, "Tạo nhóm thất bại.\n- Tên nhóm không được rỗng và tối đa 100 ký tự.\n- Cần chọn ít nhất 1 người bạn.\n- Kiểm tra kết nối CSDL.", "Lỗi", JOptionPane.ERROR_MESSAGE);
+        }
     }
 }
