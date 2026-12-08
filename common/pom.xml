@@ -24,6 +24,13 @@
             <artifactId>flatlaf</artifactId>
         </dependency>
 
+        <!-- JSON <-> object mapping for AP-Protocol bodies -->
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+            <version>2.11.0</version>
+        </dependency>
+
         <!-- Unit test JUnit 5 -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
