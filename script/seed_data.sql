@@ -5,15 +5,14 @@
 
 USE chat_system;
 
--- 1. USERS (Mật khẩu mặc định: 'password123' đã băm SHA-256 hoặc BCrypt)
--- Hash mẫu SHA-256 của 'password123': ef92b778bafe771e89245b89ecbc08a44a4e166c06659911881f383d4473e94f
+-- 1. USERS (Mật khẩu mặc định: 'password123' đã băm BCrypt cost 12, mỗi user 1 salt riêng)
 INSERT INTO users (user_id, username, password_hash, must_change_password, full_name, email, address, date_of_birth, gender, account_status, role, created_at) VALUES
-(1, 'admin', 'ef92b778bafe771e89245b89ecbc08a44a4e166c06659911881f383d4473e94f', FALSE, 'Quản trị viên hệ thống', 'admin@chat.hcmus.edu.vn', '227 Nguyễn Văn Cừ, Q.5, TP.HCM', '1995-05-15', 'MALE', 'ACTIVE', 'ADMIN', '2026-01-01 08:00:00'),
-(2, 'nguyenvana', 'ef92b778bafe771e89245b89ecbc08a44a4e166c06659911881f383d4473e94f', FALSE, 'Nguyễn Văn A', 'nva@student.hcmus.edu.vn', 'Linh Trung, TP.Thủ Đức, TP.HCM', '2004-03-12', 'MALE', 'ACTIVE', 'USER', '2026-01-15 09:30:00'),
-(3, 'tranthib', 'ef92b778bafe771e89245b89ecbc08a44a4e166c06659911881f383d4473e94f', FALSE, 'Trần Thị B', 'ttb@student.hcmus.edu.vn', 'Quận 10, TP.HCM', '2004-07-25', 'FEMALE', 'ACTIVE', 'USER', '2026-02-01 14:15:00'),
-(4, 'lequangc', 'ef92b778bafe771e89245b89ecbc08a44a4e166c06659911881f383d4473e94f', FALSE, 'Lê Quang C', 'lqc@student.hcmus.edu.vn', 'Bình Thạnh, TP.HCM', '2004-11-05', 'MALE', 'ACTIVE', 'USER', '2026-02-20 16:45:00'),
-(5, 'phamthid', 'ef92b778bafe771e89245b89ecbc08a44a4e166c06659911881f383d4473e94f', FALSE, 'Phạm Thị D', 'ptd@student.hcmus.edu.vn', 'Gò Vấp, TP.HCM', '2004-09-18', 'FEMALE', 'LOCKED', 'USER', '2026-03-10 10:00:00'),
-(6, 'hoangvane', 'ef92b778bafe771e89245b89ecbc08a44a4e166c06659911881f383d4473e94f', TRUE, 'Hoàng Văn E', 'hve@student.hcmus.edu.vn', 'Tân Bình, TP.HCM', '2003-12-30', 'MALE', 'ACTIVE', 'USER', '2026-03-25 11:20:00');
+(1, 'admin', '$2a$12$.PushGJxKVYm9s4YwW6Zg.zfz2.bwKGidN0Ed1870copZQC3ugP/q', FALSE, 'Quản trị viên hệ thống', 'admin@chat.hcmus.edu.vn', '227 Nguyễn Văn Cừ, Q.5, TP.HCM', '1995-05-15', 'MALE', 'ACTIVE', 'ADMIN', '2026-01-01 08:00:00'),
+(2, 'nguyenvana', '$2a$12$qgkqS/oYTkOZ7ZKMAyuqre1qDelDCQzIqSTQtSAM911NynCf1tV02', FALSE, 'Nguyễn Văn A', 'nva@student.hcmus.edu.vn', 'Linh Trung, TP.Thủ Đức, TP.HCM', '2004-03-12', 'MALE', 'ACTIVE', 'USER', '2026-01-15 09:30:00'),
+(3, 'tranthib', '$2a$12$b8pHLGSvnipBnMa4O1V1jea4IfKbqeb4vvI9LXHzKrdo8SL9.zxoi', FALSE, 'Trần Thị B', 'ttb@student.hcmus.edu.vn', 'Quận 10, TP.HCM', '2004-07-25', 'FEMALE', 'ACTIVE', 'USER', '2026-02-01 14:15:00'),
+(4, 'lequangc', '$2a$12$nTd6BJTTeJZ97gW07Gk4C.r7xkst/uELA1jvfJ9IK24/EUrebXJUe', FALSE, 'Lê Quang C', 'lqc@student.hcmus.edu.vn', 'Bình Thạnh, TP.HCM', '2004-11-05', 'MALE', 'ACTIVE', 'USER', '2026-02-20 16:45:00'),
+(5, 'phamthid', '$2a$12$YIIy7AFcwMjdRAfmcqDor.B5AybW49xTUn96aa7NhkDWZY/mx5WwO', FALSE, 'Phạm Thị D', 'ptd@student.hcmus.edu.vn', 'Gò Vấp, TP.HCM', '2004-09-18', 'FEMALE', 'LOCKED', 'USER', '2026-03-10 10:00:00'),
+(6, 'hoangvane', '$2a$12$rEb5.J4xiXCxDyodJOjG1urz8j.2Cf1jHl.Rb0hP42Gwe1GaJfBJ6', TRUE, 'Hoàng Văn E', 'hve@student.hcmus.edu.vn', 'Tân Bình, TP.HCM', '2003-12-30', 'MALE', 'ACTIVE', 'USER', '2026-03-25 11:20:00');
 
 -- 2. USER SESSIONS (Dữ liệu đăng nhập cho biểu đồ và thống kê hoạt động)
 INSERT INTO user_sessions (session_id, user_id, login_at, last_seen_at, logout_at) VALUES
