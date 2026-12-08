@@ -24,4 +24,9 @@ public class MockAuthService implements AuthService {
     public boolean resetPassword(String email) {
         return email != null && email.contains("@");
     }
+
+    @Override
+    public boolean changePassword(String username, String oldPassword, String newPassword) {
+        return true;
+    }
 }

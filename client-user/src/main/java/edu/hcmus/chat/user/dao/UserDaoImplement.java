@@ -64,4 +64,32 @@ public class UserDaoImplement implements UserDao {
             return false;
         }
     }
+
+    @Override
+    public boolean updatePasswordByEmail(String email, String newPasswordHash) {
+        String sql = "UPDATE users SET password_hash = ?, must_change_password = TRUE WHERE email = ? AND deleted_at IS NULL";
+        try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setString(1, newPasswordHash);
+            stmt.setString(2, email);
+            return stmt.executeUpdate() > 0;
+        }
+        catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    @Override
+    public boolean updatePasswordByUsername(String username, String newPasswordHash) {
+        String sql = "UPDATE users SET password_hash = ?, must_change_password = FALSE WHERE username = ? AND deleted_at IS NULL";
+        try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setString(1, newPasswordHash);
+            stmt.setString(2, username);
+            return stmt.executeUpdate() > 0;
+        }
+        catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
 }
