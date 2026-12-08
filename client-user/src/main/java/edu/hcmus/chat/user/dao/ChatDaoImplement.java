@@ -1,0 +1,236 @@
+package edu.hcmus.chat.user.dao;
+
+import edu.hcmus.chat.user.ui.DummyUserData.DummyContact;
+import edu.hcmus.chat.user.ui.DummyUserData.DummyMessage;
+
+import java.sql.*;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+public class ChatDaoImplement implements ChatDao {
+    private static final String FIND_CONVERSATIONS_SQL = 
+    """
+    SELECT c.conversation_id,
+        COALESCE(
+            CASE
+                WHEN c.conversation_type = 'GROUP' THEN c.title
+                ELSE (
+                    SELECT u.full_name
+                    FROM conversation_members cm2
+                    JOIN users u ON u.user_id = cm2.user_id
+                    WHERE cm2.conversation_id = c.conversation_id
+                        AND cm2.user_id <> ?
+                        AND cm2.left_at IS NULL
+                    LIMIT 1
+                )
+            END,
+            'Người dùng'
+        ) AS display_name,
+        (c.conversation_type = 'GROUP') AS is_group,
+        COALESCE((
+            SELECT m.content
+            FROM messages m
+            WHERE m.conversation_id = c.conversation_id
+            ORDER BY m.sent_at DESC, m.message_id DESC
+            LIMIT 1
+        ), '') AS last_message,
+        COALESCE((
+            SELECT DATE_FORMAT(m.sent_at, '%H:%i')
+            FROM messages m
+            WHERE m.conversation_id = c.conversation_id
+            ORDER BY m.sent_at DESC, m.message_id DESC
+            LIMIT 1
+        ), '') AS last_time
+    FROM conversations c
+    JOIN conversation_members cm
+            ON cm.conversation_id = c.conversation_id
+    WHERE cm.user_id = ?
+        AND cm.left_at IS NULL
+    ORDER BY COALESCE(c.updated_at, c.created_at) DESC, c.conversation_id DESC
+    """;
+
+    private static final String FIND_MESSAGES_SQL = 
+    """
+    SELECT m.message_id,
+            m.sender_id,
+            u.full_name AS sender_name,
+            m.content,
+            DATE_FORMAT(m.sent_at, '%H:%i') AS sent_time
+    FROM messages m
+    JOIN users u ON u.user_id = m.sender_id
+    JOIN conversation_members cm
+            ON cm.conversation_id = m.conversation_id
+        AND cm.user_id = ?
+    WHERE m.conversation_id = ?
+        AND m.sent_at >= cm.joined_at
+        AND (cm.left_at IS NULL OR m.sent_at <= cm.left_at)
+        AND (cm.history_cleared_at IS NULL OR m.sent_at > cm.history_cleared_at)
+        AND NOT EXISTS (
+            SELECT 1
+            FROM message_deletions md
+            WHERE md.message_id = m.message_id
+            AND md.user_id = ?
+        )
+    ORDER BY m.sent_at ASC, m.message_id ASC
+    """;
+    
+    private static final String INSERT_MESSAGE_SQL = "INSERT INTO messages (conversation_id, sender_id, content) VALUES (?, ?, ?)";
+    private static final String TOUCH_CONVERSATION_SQL = "UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE conversation_id = ?";
+    private static final String INSERT_GROUP_SQL = "INSERT INTO conversations (conversation_type, title, created_by_user_id) VALUES ('GROUP', ?, ?)";
+    private static final String INSERT_MEMBER_SQL = "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, ?)";
+
+    @Override
+    public List<DummyContact> findConversationsByUserId(int userId) {
+        List<DummyContact> contacts = new ArrayList<>();
+        try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(FIND_CONVERSATIONS_SQL)) {
+            stmt.setInt(1, userId);
+            stmt.setInt(2, userId);
+
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    contacts.add(new DummyContact(
+                        rs.getInt("conversation_id"),
+                        rs.getString("display_name"),
+                        rs.getString("last_message"),
+                        rs.getString("last_time"),
+                        rs.getBoolean("is_group"),
+                        false,
+                        0
+                    ));
+                }
+            }
+        }
+        catch (SQLException e) {
+            System.err.println("Lỗi tải danh sách hội thoại: " + e.getMessage());
+            e.printStackTrace();
+        }
+        return contacts;
+    }
+
+    @Override
+    public List<DummyMessage> findMessagesByConversationId(int conversationId, int userId) {
+        List<DummyMessage> messages = new ArrayList<>();
+        try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(FIND_MESSAGES_SQL)) {
+            stmt.setInt(1, userId);
+            stmt.setInt(2, conversationId);
+            stmt.setInt(3, userId);
+
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    int senderId = rs.getInt("sender_id");
+                    boolean isMe = senderId == userId;
+                    messages.add(new DummyMessage(
+                        rs.getLong("message_id"),
+                        senderId,
+                        isMe ? "Tôi" : rs.getString("sender_name"),
+                        rs.getString("content"),
+                        rs.getString("sent_time"),
+                        isMe
+                    ));
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("Lỗi tải tin nhắn: " + e.getMessage());
+            e.printStackTrace();
+        }
+        return messages;
+    }
+
+    @Override
+    public boolean insertMessage(int conversationId, int senderId, String content) {
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                try (PreparedStatement stmt = conn.prepareStatement(INSERT_MESSAGE_SQL)) {
+                    stmt.setInt(1, conversationId);
+                    stmt.setInt(2, senderId);
+                    stmt.setString(3, content);
+                    if (stmt.executeUpdate() == 0) {
+                        conn.rollback();
+                        return false;
+                    }
+                }
+
+                try (PreparedStatement stmt = conn.prepareStatement(TOUCH_CONVERSATION_SQL)) {
+                    stmt.setInt(1, conversationId);
+                    stmt.executeUpdate();
+                }
+
+                conn.commit();
+                return true;
+            } catch (SQLException e) {
+                conn.rollback();
+                System.err.println("Lỗi gửi tin nhắn: " + e.getMessage());
+                e.printStackTrace();
+                return false;
+            }
+        } catch (SQLException e) {
+            System.err.println("Lỗi kết nối khi gửi tin nhắn: " + e.getMessage());
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    @Override
+    public boolean createGroupConversation(String groupName, int creatorId, List<Integer> memberIds) {
+        Set<Integer> members = new LinkedHashSet<>();
+        if (memberIds != null) {
+            for (Integer id : memberIds) {
+                if (id != null && id != creatorId) {
+                    members.add(id);
+                }
+            }
+        }
+
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                int conversationId;
+                try (PreparedStatement stmt = conn.prepareStatement(INSERT_GROUP_SQL, Statement.RETURN_GENERATED_KEYS)) {
+                    stmt.setString(1, groupName);
+                    stmt.setInt(2, creatorId);
+                    stmt.executeUpdate();
+                    
+                    try (ResultSet keys = stmt.getGeneratedKeys()) {
+                        if (!keys.next()) {
+                            conn.rollback();
+                            return false;
+                        }
+                        conversationId = keys.getInt(1);
+                    }
+                }
+
+                try (PreparedStatement stmt = conn.prepareStatement(INSERT_MEMBER_SQL)) {
+                    addMemberBatch(stmt, conversationId, creatorId, "ADMIN");
+                    for (Integer memberId : members) {
+                        addMemberBatch(stmt, conversationId, memberId, "MEMBER");
+                    }
+                    stmt.executeBatch();
+                }
+
+                conn.commit();
+                return true;
+            }
+            catch (SQLException e) {
+                conn.rollback();
+                System.err.println("Lỗi tạo nhóm: " + e.getMessage());
+                e.printStackTrace();
+                return false;
+            }
+        }
+        catch (SQLException e) {
+            System.err.println("Lỗi kết nối khi tạo nhóm: " + e.getMessage());
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    private static void addMemberBatch(PreparedStatement stmt, int conversationId, int userId, String role) throws SQLException {
+        stmt.setInt(1, conversationId);
+        stmt.setInt(2, userId);
+        stmt.setString(3, role);
+        stmt.addBatch();
+    }
+}
