@@ -276,6 +276,12 @@ class SessionMonitorTest {
             SwingUtilities.invokeAndWait(() -> { });
             Thread.sleep(5);
         }
+        // handleResult đặt inFlight=false ngay khi bắt đầu xử lý, nên isIdle()
+        // chưa bảo đảm done() đã xử lý xong (ví dụ đã ghi mốc thời gian thất
+        // bại đầu tiên). Xả một runnable rỗng lên EDT: vì queue EDT xử lý
+        // theo thứ tự, khi runnable này chạy xong thì lần xử lý trước đó cũng
+        // đã hoàn tất — test chỉ được sửa đồng hồ giả sau điểm này.
+        SwingUtilities.invokeAndWait(() -> { });
     }
 
     private static final class FakeAuthService implements AuthService {
