@@ -17,6 +17,7 @@ public final class UserServiceFactory {
     private static final AuthService AUTH_SERVICE = new AuthServiceImplement();
     private static final ChatService CHAT_SERVICE = new ChatServiceImplement();
     private static final FriendService FRIEND_SERVICE = new FriendServiceImplement();
+    private static final UserProfileService PROFILE_SERVICE = new UserProfileServiceImplement();
 
     private UserServiceFactory() {}
 
@@ -42,5 +43,9 @@ public final class UserServiceFactory {
         }
         // Phiên bản 2: return new SocketFriendService();
         return FRIEND_SERVICE;
+    }
+
+    public static UserProfileService getProfileService() {
+        return PROFILE_SERVICE;
     }
 }

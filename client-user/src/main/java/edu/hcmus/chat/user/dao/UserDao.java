@@ -1,8 +1,11 @@
 package edu.hcmus.chat.user.dao;
 
+import edu.hcmus.chat.common.model.GenderType;
 import edu.hcmus.chat.common.model.User;
+import edu.hcmus.chat.user.model.UserProfile;
 
 import java.sql.Connection;
+import java.time.LocalDate;
 import java.util.Optional;
 
 /**
@@ -24,6 +27,31 @@ public interface UserDao {
     Optional<User> findByUsernameForUpdate(Connection connection, String username);
 
     Optional<User> findByIdForUpdate(Connection connection, int userId);
+
+    /**
+     * Đọc hồ sơ kèm {@code version}. Tự mở/đóng connection, dùng cho màn hình
+     * chỉnh sửa hồ sơ.
+     */
+    Optional<UserProfile> findProfileById(int userId);
+
+    /**
+     * Đọc và khoá dòng hồ sơ trong transaction hiện tại. Connection do caller
+     * quản lý; method này không đóng/commit/rollback.
+     */
+    Optional<UserProfile> findProfileByIdForUpdate(Connection connection, int userId);
+
+    /**
+     * Cập nhật hồ sơ theo optimistic locking.
+     *
+     * <p>Chỉ ghi khi {@code version} hiện tại bằng {@code expectedVersion};
+     * khi ghi thành công, version tăng đúng 1. Email cố ý không nằm trong câu
+     * UPDATE vì Phase 1 để read-only.</p>
+     *
+     * @return số dòng cập nhật được (1 nếu khớp version, 0 nếu không khớp
+     * version hoặc user không tồn tại/đã xoá mềm)
+     */
+    int updateProfile(Connection connection, int userId, String fullName, String address,
+                      LocalDate dateOfBirth, GenderType gender, int expectedVersion);
 
     void insertUser(User user, String passwordHash);
 

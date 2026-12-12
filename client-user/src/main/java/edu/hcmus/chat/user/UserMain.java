@@ -6,6 +6,7 @@ import edu.hcmus.chat.user.service.AuthService;
 import edu.hcmus.chat.user.service.LogoutResult;
 import edu.hcmus.chat.user.service.UserServiceFactory;
 import edu.hcmus.chat.user.ui.ChatMainPanel;
+import edu.hcmus.chat.user.ui.ProfileDialog;
 
 import javax.swing.*;
 import java.awt.*;
@@ -34,6 +35,7 @@ public class UserMain {
                 mainFrame.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
                 mainFrame.setSize(1000, 650);
                 mainFrame.setLocationRelativeTo(null);
+                mainFrame.setJMenuBar(createMenuBar(mainFrame));
 
                 mainFrame.addWindowListener(new WindowAdapter() {
                     @Override
@@ -67,5 +69,17 @@ public class UserMain {
 
             authFrame.setVisible(true);
         });
+    }
+
+    private static JMenuBar createMenuBar(JFrame owner) {
+        JMenuBar menuBar = new JMenuBar();
+        JMenu accountMenu = new JMenu("Tài khoản");
+
+        JMenuItem profileItem = new JMenuItem("Hồ sơ cá nhân");
+        profileItem.addActionListener(e -> new ProfileDialog(owner).setVisible(true));
+        accountMenu.add(profileItem);
+
+        menuBar.add(accountMenu);
+        return menuBar;
     }
 }

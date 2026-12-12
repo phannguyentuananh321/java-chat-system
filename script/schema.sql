@@ -43,6 +43,7 @@ CREATE TABLE users (
     address VARCHAR(255) NULL,
     date_of_birth DATE NULL,
     gender ENUM('MALE', 'FEMALE', 'OTHER') NULL,
+    version INT NOT NULL DEFAULT 0 COMMENT 'Phiên bản dòng, dùng optimistic locking khi sửa hồ sơ',
     account_status ENUM('ACTIVE', 'LOCKED') NOT NULL DEFAULT 'ACTIVE',
     role ENUM('USER', 'ADMIN') NOT NULL DEFAULT 'USER',
     public_key TEXT NULL COMMENT 'Khóa công khai RSA/ECDH để trao đổi khóa mã hóa nhóm',

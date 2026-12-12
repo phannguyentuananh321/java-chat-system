@@ -12,6 +12,7 @@ import edu.hcmus.chat.user.dao.SessionDao;
 import edu.hcmus.chat.user.dao.TransactionManager;
 import edu.hcmus.chat.user.dao.TransactionWork;
 import edu.hcmus.chat.user.dao.UserDao;
+import edu.hcmus.chat.user.model.UserProfile;
 import edu.hcmus.chat.user.security.TokenUtil;
 import edu.hcmus.chat.user.session.SessionContext;
 import org.junit.jupiter.api.AfterEach;
@@ -574,6 +575,27 @@ class AuthServiceTest {
                     AccountStatus.ACTIVE, UserRole.USER, null, null, LocalDateTime.now(ZoneOffset.UTC),
                     null, null);
             store.addUser(stored);
+        }
+
+        @Override
+        public Optional<UserProfile> findProfileById(int userId) {
+            return findProfileByIdForUpdate(null, userId);
+        }
+
+        @Override
+        public Optional<UserProfile> findProfileByIdForUpdate(Connection connection, int userId) {
+            User user = store.usersById.get(userId);
+            if (user == null) {
+                return Optional.empty();
+            }
+            return Optional.of(new UserProfile(user.userId(), user.username(), user.fullName(),
+                    user.email(), user.address(), user.dateOfBirth(), user.gender(), 0));
+        }
+
+        @Override
+        public int updateProfile(Connection connection, int userId, String fullName, String address,
+                                 LocalDate dateOfBirth, GenderType gender, int expectedVersion) {
+            throw new UnsupportedOperationException("AuthServiceTest không kiểm thử hồ sơ");
         }
 
         @Override

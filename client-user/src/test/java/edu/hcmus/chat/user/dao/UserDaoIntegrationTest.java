@@ -4,6 +4,7 @@ import edu.hcmus.chat.common.model.AccountStatus;
 import edu.hcmus.chat.common.model.GenderType;
 import edu.hcmus.chat.common.model.User;
 import edu.hcmus.chat.common.model.UserRole;
+import edu.hcmus.chat.user.model.UserProfile;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -107,6 +108,77 @@ class UserDaoIntegrationTest {
         assertEquals(1, updated);
         assertEquals("$2a$04$newhash0000000000000000000000000000000000000",
                 userDao.findByUsername(username).orElseThrow().passwordHash());
+    }
+
+    @Test
+    void profileStartsAtVersionZeroAndUpdateIncrementsVersion() {
+        transactionManager.inTransaction(connection -> {
+            UserProfile profile = userDao.findProfileByIdForUpdate(connection, userId).orElseThrow();
+            assertEquals(0, profile.version());
+            assertEquals(username, profile.username());
+            assertEquals(email, profile.email());
+
+            int rows = userDao.updateProfile(connection, userId, "Updated Name",
+                    "Ha Noi", LocalDate.of(1999, 2, 3), GenderType.FEMALE, 0);
+            assertEquals(1, rows);
+            return null;
+        });
+
+        UserProfile saved = userDao.findProfileById(userId).orElseThrow();
+        assertEquals("Updated Name", saved.fullName());
+        assertEquals("Ha Noi", saved.address());
+        assertEquals(LocalDate.of(1999, 2, 3), saved.dateOfBirth());
+        assertEquals(GenderType.FEMALE, saved.gender());
+        assertEquals(1, saved.version());
+        assertEquals(email, saved.email());
+    }
+
+    @Test
+    void staleProfileUpdateReturnsZeroAndDoesNotOverwrite() {
+        transactionManager.inTransaction(connection -> {
+            assertEquals(1, userDao.updateProfile(connection, userId, "First Writer",
+                    "Ha Noi", null, GenderType.FEMALE, 0));
+            assertEquals(0, userDao.updateProfile(connection, userId, "Second Writer",
+                    "Da Nang", null, GenderType.MALE, 0));
+            return null;
+        });
+
+        UserProfile saved = userDao.findProfileById(userId).orElseThrow();
+        assertEquals("First Writer", saved.fullName());
+        assertEquals("Ha Noi", saved.address());
+        assertEquals(1, saved.version());
+    }
+
+    @Test
+    void updateReturnsOneEvenWhenOnlyVersionChanges() {
+        // Chứng minh ở tầng SQL: dù các trường hồ sơ giống hệt, version vẫn
+        // tăng nên executeUpdate trả 1. Vì thế rows == 0 không bao giờ có
+        // nghĩa "dữ liệu không đổi".
+        transactionManager.inTransaction(connection -> {
+            assertEquals(1, userDao.updateProfile(connection, userId, "Integration Test",
+                    "", LocalDate.of(2000, 1, 1), GenderType.OTHER, 0));
+            assertEquals(1, userDao.updateProfile(connection, userId, "Integration Test",
+                    "", LocalDate.of(2000, 1, 1), GenderType.OTHER, 1));
+            return null;
+        });
+
+        assertEquals(2, userDao.findProfileById(userId).orElseThrow().version());
+    }
+
+    @Test
+    void profileOfSoftDeletedUserIsNotFoundAndCannotBeUpdated() throws SQLException {
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "UPDATE users SET deleted_at = CURRENT_TIMESTAMP WHERE user_id = ?")) {
+            statement.setInt(1, userId);
+            statement.executeUpdate();
+        }
+
+        assertTrue(userDao.findProfileById(userId).isEmpty());
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            assertEquals(0, userDao.updateProfile(connection, userId, "Ghost",
+                    "", null, GenderType.OTHER, 0));
+        }
     }
 
     @Test
