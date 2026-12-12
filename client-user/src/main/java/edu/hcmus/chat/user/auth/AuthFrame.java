@@ -9,6 +9,7 @@ import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 
 /**
  * Cửa sổ Xác thực (Đăng nhập / Đăng ký / Quên mật khẩu) cho Phân hệ Người dùng.
@@ -77,11 +78,11 @@ public class AuthFrame extends JFrame {
         JPanel form = new JPanel(new GridLayout(5, 1, 0, 10));
         form.setOpaque(false);
 
-        JTextField usernameField = new JTextField("nguyenvana");
+        JTextField usernameField = new JTextField();
         usernameField.setFont(Theme.FONT_REGULAR);
         usernameField.putClientProperty("JTextField.placeholderText", "Tên đăng nhập");
 
-        JPasswordField passwordField = new JPasswordField("password123");
+        JPasswordField passwordField = new JPasswordField();
         passwordField.setFont(Theme.FONT_REGULAR);
         passwordField.putClientProperty("JTextField.placeholderText", "Mật khẩu");
 
@@ -135,7 +136,7 @@ public class AuthFrame extends JFrame {
         title.setForeground(Theme.PRIMARY_COLOR);
         panel.add(title, BorderLayout.NORTH);
 
-        JPanel form = new JPanel(new GridLayout(8, 1, 0, 8));
+        JPanel form = new JPanel(new GridLayout(9, 1, 0, 8));
         form.setOpaque(false);
 
         JTextField usernameField = new JTextField();
@@ -155,20 +156,40 @@ public class AuthFrame extends JFrame {
 
         JComboBox<GenderType> genderCombo = new JComboBox<>(GenderType.values());
 
+        JTextField dateOfBirthField = new JTextField();
+        dateOfBirthField.putClientProperty("JTextField.placeholderText", "Ngày sinh (yyyy-MM-dd, có thể bỏ trống)");
+
         JButton registerButton = Theme.createPrimaryButton("Tạo tài khoản");
         registerButton.addActionListener(e -> {
+            LocalDate dateOfBirth = null;
+            String dateOfBirthText = dateOfBirthField.getText() == null ? "" : dateOfBirthField.getText().trim();
+            if (!dateOfBirthText.isEmpty()) {
+                try {
+                    dateOfBirth = LocalDate.parse(dateOfBirthText);
+                } catch (DateTimeParseException ex) {
+                    JOptionPane.showMessageDialog(this,
+                            "Ngày sinh không hợp lệ. Định dạng đúng là yyyy-MM-dd.",
+                            "Lỗi", JOptionPane.ERROR_MESSAGE);
+                    return;
+                }
+            }
+
             boolean ok = authService.register(
                     usernameField.getText(),
                     new String(passwordField.getPassword()),
                     fullNameField.getText(),
                     emailField.getText(),
                     addressField.getText(),
-                    LocalDate.of(2004, 1, 1),
+                    dateOfBirth,
                     (GenderType) genderCombo.getSelectedItem()
             );
             if (ok) {
                 JOptionPane.showMessageDialog(this, "Đăng ký thành công! Vui lòng đăng nhập.", "Thông báo", JOptionPane.INFORMATION_MESSAGE);
                 cardLayout.show(rootPanel, CARD_LOGIN);
+            } else {
+                JOptionPane.showMessageDialog(this,
+                        "Không thể đăng ký. Tên đăng nhập hoặc email có thể đã được sử dụng.",
+                        "Lỗi", JOptionPane.ERROR_MESSAGE);
             }
         });
 
@@ -185,6 +206,7 @@ public class AuthFrame extends JFrame {
         form.add(passwordField);
         form.add(addressField);
         form.add(genderCombo);
+        form.add(dateOfBirthField);
         form.add(registerButton);
         form.add(btnBackLogin);
 
@@ -193,7 +215,7 @@ public class AuthFrame extends JFrame {
     }
 
     // =========================================================================
-    // 3. FORM QUÊN MẬT KHẨU (Gửi mật khẩu ngẫu nhiên tới email theo đề bài)
+    // 3. FORM QUÊN MẬT KHẨU (gửi token có hạn, xác minh rồi đặt mật khẩu mới)
     // =========================================================================
     private JPanel createForgotPanel() {
         JPanel panel = new JPanel(new BorderLayout(0, 20));
@@ -207,11 +229,11 @@ public class AuthFrame extends JFrame {
         title.setFont(Theme.FONT_TITLE);
         title.setForeground(Theme.PRIMARY_COLOR);
 
-        JLabel desc1 = new JLabel("Nhập email đã đăng ký tài khoản của bạn.", SwingConstants.CENTER);
+        JLabel desc1 = new JLabel("Nhập email đã đăng ký để nhận mã xác minh.", SwingConstants.CENTER);
         desc1.setFont(Theme.FONT_REGULAR);
         desc1.setForeground(Theme.TEXT_MUTED);
 
-        JLabel desc2 = new JLabel("Hệ thống sẽ tạo mật khẩu ngẫu nhiên và gửi tới email.", SwingConstants.CENTER);
+        JLabel desc2 = new JLabel("Mã có hiệu lực 15 phút và chỉ dùng được một lần.", SwingConstants.CENTER);
         desc2.setFont(Theme.FONT_SMALL);
         desc2.setForeground(Theme.TEXT_MUTED);
 
@@ -220,21 +242,50 @@ public class AuthFrame extends JFrame {
         header.add(desc2);
         panel.add(header, BorderLayout.NORTH);
 
-        JPanel form = new JPanel(new GridLayout(4, 1, 0, 12));
+        JPanel form = new JPanel(new GridLayout(6, 1, 0, 10));
         form.setOpaque(false);
 
-        JTextField emailField = new JTextField("nva@student.hcmus.edu.vn");
+        JTextField emailField = new JTextField();
         emailField.setFont(Theme.FONT_REGULAR);
         emailField.putClientProperty("JTextField.placeholderText", "Địa chỉ email của bạn");
 
-        JButton sendButton = Theme.createPrimaryButton("Gửi mật khẩu mới");
+        JButton sendButton = Theme.createPrimaryButton("Gửi mã xác minh");
         sendButton.addActionListener(e -> {
-            boolean ok = authService.resetPassword(emailField.getText());
+            boolean ok = authService.requestPasswordReset(emailField.getText());
             if (ok) {
                 JOptionPane.showMessageDialog(this,
-                        "Mật khẩu ngẫu nhiên mới đã được gửi tới email " + emailField.getText() + "!\nVui lòng kiểm tra hộp thư để đăng nhập.",
+                        "Nếu email đã đăng ký, mã xác minh đã được gửi.\nVui lòng kiểm tra hộp thư (hoặc outbox của hệ thống).",
+                        "Thông báo", JOptionPane.INFORMATION_MESSAGE);
+            } else {
+                JOptionPane.showMessageDialog(this,
+                        "Chưa gửi được mã. Vui lòng thử lại sau.",
+                        "Lỗi", JOptionPane.ERROR_MESSAGE);
+            }
+        });
+
+        JTextField tokenField = new JTextField();
+        tokenField.setFont(Theme.FONT_REGULAR);
+        tokenField.putClientProperty("JTextField.placeholderText", "Mã xác minh trong email");
+
+        JPasswordField newPasswordField = new JPasswordField();
+        newPasswordField.setFont(Theme.FONT_REGULAR);
+        newPasswordField.putClientProperty("JTextField.placeholderText", "Mật khẩu mới (ít nhất 8 ký tự)");
+
+        JButton confirmButton = Theme.createPrimaryButton("Đặt lại mật khẩu");
+        confirmButton.addActionListener(e -> {
+            boolean ok = authService.confirmPasswordReset(
+                    tokenField.getText(), new String(newPasswordField.getPassword()));
+            if (ok) {
+                JOptionPane.showMessageDialog(this,
+                        "Đặt lại mật khẩu thành công. Vui lòng đăng nhập lại.",
                         "Thành công", JOptionPane.INFORMATION_MESSAGE);
+                tokenField.setText("");
+                newPasswordField.setText("");
                 cardLayout.show(rootPanel, CARD_LOGIN);
+            } else {
+                JOptionPane.showMessageDialog(this,
+                        "Mã không hợp lệ, đã hết hạn hoặc mật khẩu mới quá ngắn.",
+                        "Lỗi", JOptionPane.ERROR_MESSAGE);
             }
         });
 
@@ -247,6 +298,9 @@ public class AuthFrame extends JFrame {
 
         form.add(emailField);
         form.add(sendButton);
+        form.add(tokenField);
+        form.add(newPasswordField);
+        form.add(confirmButton);
         form.add(btnBack);
 
         panel.add(form, BorderLayout.CENTER);

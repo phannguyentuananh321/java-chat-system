@@ -21,12 +21,37 @@ public class MockAuthService implements AuthService {
     }
 
     @Override
-    public boolean resetPassword(String email) {
+    public boolean requestPasswordReset(String email) {
         return email != null && email.contains("@");
     }
 
     @Override
+    public boolean confirmPasswordReset(String token, String newPassword) {
+        return token != null && !token.isBlank() && newPassword != null && !newPassword.isEmpty();
+    }
+
+    @Override
     public boolean changePassword(String username, String oldPassword, String newPassword) {
+        return true;
+    }
+
+    @Override
+    public boolean changePassword(String username, String oldPassword, String newPassword, long currentSessionId) {
+        return true;
+    }
+
+    @Override
+    public LogoutResult logout() {
+        return LogoutResult.SUCCESS;
+    }
+
+    @Override
+    public LogoutResult logout(long sessionId) {
+        return LogoutResult.SUCCESS;
+    }
+
+    @Override
+    public boolean touchSession() {
         return true;
     }
 }

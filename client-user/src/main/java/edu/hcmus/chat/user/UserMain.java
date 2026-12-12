@@ -2,10 +2,15 @@ package edu.hcmus.chat.user;
 
 import edu.hcmus.chat.common.ui.Theme;
 import edu.hcmus.chat.user.auth.AuthFrame;
+import edu.hcmus.chat.user.service.AuthService;
+import edu.hcmus.chat.user.service.LogoutResult;
+import edu.hcmus.chat.user.service.UserServiceFactory;
 import edu.hcmus.chat.user.ui.ChatMainPanel;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 
 /**
  * Điểm khởi chạy chính (Main Entrypoint) của phân hệ Người dùng (client-user).
@@ -18,6 +23,7 @@ public class UserMain {
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> {
             Theme.install();
+            AuthService authService = UserServiceFactory.getAuthService();
 
             // 1. Mở cửa sổ Đăng nhập / Đăng ký
             AuthFrame authFrame = new AuthFrame();
@@ -25,9 +31,24 @@ public class UserMain {
             // 2. Khi đăng nhập thành công -> Kích hoạt mở Khung chat chính của đồ án
             authFrame.setOnLoginSuccess(() -> {
                 JFrame mainFrame = new JFrame("Hệ thống Chat HCMUS - Người dùng");
-                mainFrame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+                mainFrame.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
                 mainFrame.setSize(1000, 650);
                 mainFrame.setLocationRelativeTo(null);
+
+                mainFrame.addWindowListener(new WindowAdapter() {
+                    @Override
+                    public void windowClosing(WindowEvent e) {
+                        LogoutResult result = authService.logout();
+                        if (result == LogoutResult.LOCAL_SESSION_CLEARED_DB_ERROR) {
+                            JOptionPane.showMessageDialog(mainFrame,
+                                    "Không đóng được phiên trên CSDL. Phiên cục bộ đã được xoá và "
+                                            + "phiên trên máy chủ sẽ tự hết hạn.",
+                                    "Cảnh báo", JOptionPane.WARNING_MESSAGE);
+                        }
+                        mainFrame.dispose();
+                        System.exit(0);
+                    }
+                });
 
                 // Sử dụng CardLayout để quản lý các màn hình chức năng của phân hệ
                 CardLayout cardLayout = new CardLayout();

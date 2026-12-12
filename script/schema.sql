@@ -24,6 +24,7 @@ DROP TABLE IF EXISTS message_deletions;
 DROP TABLE IF EXISTS messages;
 DROP TABLE IF EXISTS conversation_members;
 DROP TABLE IF EXISTS conversations;
+DROP TABLE IF EXISTS password_reset_tokens;
 DROP TABLE IF EXISTS user_sessions;
 DROP TABLE IF EXISTS users;
 
@@ -70,6 +71,27 @@ CREATE TABLE user_sessions (
     INDEX idx_sessions_login (login_at),
     INDEX idx_sessions_user_presence (user_id, logout_at, last_seen_at),
     INDEX idx_sessions_cleanup (logout_at, last_seen_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ============================================================================
+-- 2b. BẢNG PASSWORD_RESET_TOKENS (Token đặt lại mật khẩu + lịch sử yêu cầu)
+--     CSDL chỉ lưu SHA-256 hex của token, không lưu token thô.
+--     Dòng lịch sử được giữ 24 giờ (xem SessionPolicy.RESET_HISTORY_RETENTION)
+--     dù token chỉ sống 15 phút, để bộ đếm 5 yêu cầu/giờ luôn đủ dữ liệu.
+-- ============================================================================
+CREATE TABLE password_reset_tokens (
+    token_id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    token_hash CHAR(64) NOT NULL,
+    requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMP NOT NULL,
+    consumed_at TIMESTAMP NULL COMMENT 'Thời điểm dùng hoặc bị vô hiệu hoá',
+    attempts INT NOT NULL DEFAULT 0,
+
+    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE,
+    UNIQUE KEY uk_password_reset_token_hash (token_hash),
+    INDEX idx_reset_tokens_user_requested (user_id, requested_at),
+    INDEX idx_reset_tokens_expires (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ============================================================================

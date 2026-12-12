@@ -1,95 +1,162 @@
 package edu.hcmus.chat.user.dao;
 
-import edu.hcmus.chat.common.model.*;
+import edu.hcmus.chat.common.model.AccountStatus;
+import edu.hcmus.chat.common.model.GenderType;
+import edu.hcmus.chat.common.model.User;
+import edu.hcmus.chat.common.model.UserRole;
 
-import java.sql.*;
+import java.sql.Connection;
+import java.sql.Date;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Types;
+import java.util.Optional;
 
 public class UserDaoImplement implements UserDao {
-    @Override
-    public User findByUsername(String username) {
-        String sql = "SELECT * FROM users WHERE username = ? AND deleted_at IS NULL";
 
+    private static final String USER_COLUMNS =
+            "user_id, username, password_hash, must_change_password, full_name, email, address, "
+                    + "date_of_birth, gender, account_status, role, public_key, encrypted_private_key, "
+                    + "created_at, updated_at, deleted_at";
+
+    @Override
+    public Optional<User> findByUsername(String username) {
+        String sql = "SELECT " + USER_COLUMNS + " FROM users WHERE username = ? AND deleted_at IS NULL";
         try (Connection connection = DatabaseConnection.getConnection();
-            PreparedStatement statement = connection.prepareStatement(sql)) {
-                statement.setString(1, username);
-
-                try (ResultSet rs = statement.executeQuery()) {
-                    if (rs.next()) {
-                        return new User(
-                            rs.getInt("user_id"),
-                            rs.getString("username"),
-                            rs.getString("password_hash"),
-                            rs.getBoolean("must_change_password"),
-                            rs.getString("full_name"),
-                            rs.getString("email"),
-                            rs.getString("address"),
-                            rs.getDate("date_of_birth") != null ? rs.getDate("date_of_birth").toLocalDate() : null,
-                            rs.getString("gender") != null ? GenderType.valueOf(rs.getString("gender")) : null,
-                            AccountStatus.valueOf(rs.getString("account_status")),
-                            UserRole.valueOf(rs.getString("role")),
-                            rs.getString("public_key"),
-                            rs.getString("encrypted_private_key"),
-                            rs.getTimestamp("created_at") != null ? rs.getTimestamp("created_at").toLocalDateTime() : null,
-                            rs.getTimestamp("updated_at") != null ? rs.getTimestamp("updated_at").toLocalDateTime() : null,
-                            rs.getTimestamp("deleted_at") != null ? rs.getTimestamp("deleted_at").toLocalDateTime() : null
-                        );
-                    }
-                }
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, username);
+            return readSingle(statement);
         } catch (SQLException e) {
-            System.err.println("Lỗi truy vấn findByUsername: " + e.getMessage());
-            e.printStackTrace();
-        }
-        return null;
-    }
-        @Override 
-        public boolean insertUser(User user, String passwordHash) {
-            String sql = "INSERT INTO users (username, password_hash, full_name, email, address, date_of_birth, gender, account_status, role) " + "VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 'USER')";
-
-            try (Connection conn = DatabaseConnection.getConnection();
-            PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setString(1, user.username());
-            stmt.setString(2, passwordHash);
-            stmt.setString(3, user.fullName());
-            stmt.setString(4, user.email());
-            stmt.setString(5, user.address());
-            stmt.setDate(6, user.dateOfBirth() != null ? Date.valueOf(user.dateOfBirth()) : null);
-            stmt.setString(7, user.gender() != null ? user.gender().name() : "OTHER");
-
-            int rowsAffected = stmt.executeUpdate();
-            return rowsAffected > 0;
-        }
-        catch (SQLException e) {
-            System.err.println("Lỗi thêm tài khoản mới vào CSDL: " + e.getMessage());
-            e.printStackTrace();
-            return false;
+            throw new DataAccessException("Lỗi truy vấn người dùng theo username", e);
         }
     }
 
     @Override
-    public boolean updatePasswordByEmail(String email, String newPasswordHash) {
-        String sql = "UPDATE users SET password_hash = ?, must_change_password = TRUE WHERE email = ? AND deleted_at IS NULL";
-        try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setString(1, newPasswordHash);
-            stmt.setString(2, email);
-            return stmt.executeUpdate() > 0;
-        }
-        catch (SQLException e) {
-            e.printStackTrace();
-            return false;
+    public Optional<User> findByEmail(String email) {
+        String sql = "SELECT " + USER_COLUMNS + " FROM users WHERE email = ? AND deleted_at IS NULL";
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, email);
+            return readSingle(statement);
+        } catch (SQLException e) {
+            throw new DataAccessException("Lỗi truy vấn người dùng theo email", e);
         }
     }
 
     @Override
-    public boolean updatePasswordByUsername(String username, String newPasswordHash) {
-        String sql = "UPDATE users SET password_hash = ?, must_change_password = FALSE WHERE username = ? AND deleted_at IS NULL";
-        try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setString(1, newPasswordHash);
-            stmt.setString(2, username);
-            return stmt.executeUpdate() > 0;
+    public Optional<User> findByUsernameForUpdate(Connection connection, String username) {
+        String sql = "SELECT " + USER_COLUMNS + " FROM users WHERE username = ? AND deleted_at IS NULL FOR UPDATE";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, username);
+            return readSingle(statement);
+        } catch (SQLException e) {
+            throw new DataAccessException("Lỗi khoá người dùng theo username", e);
         }
-        catch (SQLException e) {
-            e.printStackTrace();
-            return false;
+    }
+
+    @Override
+    public Optional<User> findByIdForUpdate(Connection connection, int userId) {
+        String sql = "SELECT " + USER_COLUMNS + " FROM users WHERE user_id = ? AND deleted_at IS NULL FOR UPDATE";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setInt(1, userId);
+            return readSingle(statement);
+        } catch (SQLException e) {
+            throw new DataAccessException("Lỗi khoá người dùng theo id", e);
         }
+    }
+
+    @Override
+    public void insertUser(User user, String passwordHash) {
+        String sql = "INSERT INTO users (username, password_hash, full_name, email, address, date_of_birth, gender, account_status, role) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, user.username());
+            statement.setString(2, passwordHash);
+            statement.setString(3, user.fullName());
+            statement.setString(4, user.email());
+            statement.setString(5, user.address());
+            setDate(statement, 6, user.dateOfBirth());
+            statement.setString(7, user.gender() == null ? GenderType.OTHER.name() : user.gender().name());
+            statement.setString(8, AccountStatus.ACTIVE.name());
+            statement.setString(9, UserRole.USER.name());
+            int rows = statement.executeUpdate();
+            if (rows == 0) {
+                throw new DataAccessException("Không tạo được tài khoản");
+            }
+        } catch (SQLException e) {
+            if (isUniqueViolation(e)) {
+                throw new DuplicateKeyException("Username hoặc email đã tồn tại", e);
+            }
+            throw new DataAccessException("Lỗi thêm tài khoản mới vào CSDL", e);
+        }
+    }
+
+    @Override
+    public int updatePasswordByUserId(Connection connection, int userId, String passwordHash, boolean mustChangePassword) {
+        String sql = "UPDATE users SET password_hash = ?, must_change_password = ? "
+                + "WHERE user_id = ? AND deleted_at IS NULL";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, passwordHash);
+            statement.setBoolean(2, mustChangePassword);
+            statement.setInt(3, userId);
+            return statement.executeUpdate();
+        } catch (SQLException e) {
+            throw new DataAccessException("Lỗi cập nhật mật khẩu", e);
+        }
+    }
+
+    @Override
+    public int updatePasswordByUserId(int userId, String passwordHash, boolean mustChangePassword) {
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            return updatePasswordByUserId(connection, userId, passwordHash, mustChangePassword);
+        } catch (SQLException e) {
+            throw new DataAccessException("Không mở được kết nối để cập nhật mật khẩu", e);
+        }
+    }
+
+    private Optional<User> readSingle(PreparedStatement statement) throws SQLException {
+        try (ResultSet rs = statement.executeQuery()) {
+            if (!rs.next()) {
+                return Optional.empty();
+            }
+            return Optional.of(mapUser(rs));
+        }
+    }
+
+    private static User mapUser(ResultSet rs) throws SQLException {
+        String gender = rs.getString("gender");
+        return new User(
+                rs.getInt("user_id"),
+                rs.getString("username"),
+                rs.getString("password_hash"),
+                rs.getBoolean("must_change_password"),
+                rs.getString("full_name"),
+                rs.getString("email"),
+                rs.getString("address"),
+                rs.getDate("date_of_birth") == null ? null : rs.getDate("date_of_birth").toLocalDate(),
+                gender == null ? null : GenderType.valueOf(gender),
+                AccountStatus.valueOf(rs.getString("account_status")),
+                UserRole.valueOf(rs.getString("role")),
+                rs.getString("public_key"),
+                rs.getString("encrypted_private_key"),
+                rs.getTimestamp("created_at") == null ? null : rs.getTimestamp("created_at").toLocalDateTime(),
+                rs.getTimestamp("updated_at") == null ? null : rs.getTimestamp("updated_at").toLocalDateTime(),
+                rs.getTimestamp("deleted_at") == null ? null : rs.getTimestamp("deleted_at").toLocalDateTime()
+        );
+    }
+
+    private static void setDate(PreparedStatement statement, int index, java.time.LocalDate date) throws SQLException {
+        if (date == null) {
+            statement.setNull(index, Types.DATE);
+        } else {
+            statement.setDate(index, Date.valueOf(date));
+        }
+    }
+
+    private static boolean isUniqueViolation(SQLException e) {
+        String sqlState = e.getSQLState();
+        return (sqlState != null && sqlState.startsWith("23")) || e.getErrorCode() == 1062;
     }
 }
