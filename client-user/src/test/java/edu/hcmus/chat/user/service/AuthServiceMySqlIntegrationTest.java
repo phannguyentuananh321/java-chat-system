@@ -16,6 +16,7 @@ import edu.hcmus.chat.user.dao.UserDao;
 import edu.hcmus.chat.user.dao.UserDaoImplement;
 import edu.hcmus.chat.user.security.TokenUtil;
 import edu.hcmus.chat.user.session.SessionContext;
+import edu.hcmus.chat.user.session.SessionValidationResult;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,6 +34,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.util.TimeZone;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -221,6 +223,77 @@ class AuthServiceMySqlIntegrationTest {
         assertTrue(BCrypt.checkpw(NEW_PASSWORD, userDao.findByUsername(username).orElseThrow().passwordHash()));
         assertNull(sessionDao.findById(currentSession).orElseThrow().logoutAt());
         assertNotNull(sessionDao.findById(otherSession).orElseThrow().logoutAt());
+    }
+
+    @Test
+    void expiredSessionIsClosedInDatabase() {
+        long sessionId = sessionDao.createSession(userId, clock.instant().minus(Duration.ofMinutes(31)));
+        SessionContext.signIn(userId, username, sessionId);
+
+        assertEquals(SessionValidationResult.EXPIRED, service.validateSession());
+
+        assertNotNull(sessionDao.findById(sessionId).orElseThrow().logoutAt(),
+                "phiên hết hạn phải được đóng trong CSDL");
+        assertFalse(SessionContext.isSignedIn());
+    }
+
+    @Test
+    void recentActivityCannotExtendAbsoluteTwelveHourLifetime() {
+        Instant loginAt = clock.instant().minus(Duration.ofHours(12).plusMinutes(1));
+        long sessionId = sessionDao.createSession(userId, loginAt);
+        sessionDao.touch(sessionId, clock.instant());
+        SessionContext.signIn(userId, username, sessionId);
+
+        assertEquals(SessionValidationResult.EXPIRED, service.touchSession());
+
+        assertNotNull(sessionDao.findById(sessionId).orElseThrow().logoutAt());
+    }
+
+    @Test
+    void sessionExpiryDoesNotDependOnJvmDefaultTimeZone() {
+        TimeZone original = TimeZone.getDefault();
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Saigon"));
+            long sessionId = sessionDao.createSession(userId,
+                    clock.instant().minus(Duration.ofMinutes(31)));
+            SessionContext.signIn(userId, username, sessionId);
+
+            assertEquals(SessionValidationResult.EXPIRED, service.validateSession(),
+                    "idle timeout phải đúng dù JVM không chạy ở UTC");
+
+            assertNotNull(sessionDao.findById(sessionId).orElseThrow().logoutAt());
+        } finally {
+            TimeZone.setDefault(original);
+        }
+    }
+
+    @Test
+    void changePasswordKeepsCurrentSessionAndLocksItInTransaction() {
+        long currentSession = sessionDao.createSession(userId, clock.instant());
+        long otherSession = sessionDao.createSession(userId, clock.instant());
+        SessionContext.signIn(userId, username, currentSession);
+
+        assertTrue(service.changePassword(username, OLD_PASSWORD, NEW_PASSWORD));
+
+        assertTrue(BCrypt.checkpw(NEW_PASSWORD,
+                userDao.findByUsername(username).orElseThrow().passwordHash()));
+        assertNull(sessionDao.findById(currentSession).orElseThrow().logoutAt(),
+                "phiên hiện tại phải được giữ");
+        assertNotNull(sessionDao.findById(otherSession).orElseThrow().logoutAt(),
+                "các phiên khác phải bị thu hồi");
+    }
+
+    @Test
+    void changePasswordRejectsExpiredSessionFromInsideTransaction() {
+        long sessionId = sessionDao.createSession(userId,
+                clock.instant().minus(Duration.ofMinutes(31)));
+        SessionContext.signIn(userId, username, sessionId);
+        String hashBefore = userDao.findByUsername(username).orElseThrow().passwordHash();
+
+        assertFalse(service.changePassword(username, OLD_PASSWORD, NEW_PASSWORD));
+
+        assertEquals(hashBefore, userDao.findByUsername(username).orElseThrow().passwordHash(),
+                "phiên hết hạn không được đổi mật khẩu");
     }
 
     // ------------------------------------------------------------- helpers

@@ -10,8 +10,20 @@ import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Optional;
 
+/**
+ * Truy cập bảng {@code user_sessions}.
+ *
+ * <p><b>Hợp đồng thời gian:</b> các cột {@code login_at}, {@code last_seen_at},
+ * {@code logout_at} được ghi và đọc theo UTC. JDBC URL cấu hình
+ * {@code serverTimezone=UTC}; khi đọc, {@link java.sql.Timestamp} được chuyển
+ * tường minh qua {@link Instant} rồi mới sang {@link LocalDateTime} tại
+ * {@link ZoneOffset#UTC}. Không dùng {@code Timestamp.toLocalDateTime()} hay
+ * timezone mặc định của JVM, vì như vậy idle/absolute timeout sẽ sai lệch theo
+ * cấu hình máy chạy client.</p>
+ */
 public class SessionDaoImplement implements SessionDao {
 
     private static final String SESSION_COLUMNS =
@@ -45,20 +57,38 @@ public class SessionDaoImplement implements SessionDao {
              PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setLong(1, sessionId);
             try (ResultSet rs = statement.executeQuery()) {
-                if (!rs.next()) {
-                    return Optional.empty();
-                }
-                return Optional.of(new UserSession(
-                        rs.getLong("session_id"),
-                        rs.getInt("user_id"),
-                        toLocalDateTime(rs.getTimestamp("login_at")),
-                        toLocalDateTime(rs.getTimestamp("last_seen_at")),
-                        toLocalDateTime(rs.getTimestamp("logout_at"))
-                ));
+                return readSession(rs);
             }
         } catch (SQLException e) {
             throw new DataAccessException("Lỗi đọc phiên đăng nhập", e);
         }
+    }
+
+    @Override
+    public Optional<UserSession> findByIdForUpdate(Connection connection, long sessionId) {
+        String sql = "SELECT " + SESSION_COLUMNS
+                + " FROM user_sessions WHERE session_id = ? FOR UPDATE";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, sessionId);
+            try (ResultSet rs = statement.executeQuery()) {
+                return readSession(rs);
+            }
+        } catch (SQLException e) {
+            throw new DataAccessException("Lỗi đọc/khoá phiên đăng nhập", e);
+        }
+    }
+
+    private static Optional<UserSession> readSession(ResultSet rs) throws SQLException {
+        if (!rs.next()) {
+            return Optional.empty();
+        }
+        return Optional.of(new UserSession(
+                rs.getLong("session_id"),
+                rs.getInt("user_id"),
+                toLocalDateTime(rs.getTimestamp("login_at")),
+                toLocalDateTime(rs.getTimestamp("last_seen_at")),
+                toLocalDateTime(rs.getTimestamp("logout_at"))
+        ));
     }
 
     @Override
@@ -132,6 +162,11 @@ public class SessionDaoImplement implements SessionDao {
     }
 
     private static LocalDateTime toLocalDateTime(Timestamp timestamp) {
-        return timestamp == null ? null : timestamp.toLocalDateTime();
+        // Timestamp.toLocalDateTime() dùng timezone mặc định của JVM, trong khi
+        // SessionPolicy quy đổi LocalDateTime theo UTC. Nếu JVM không phải UTC
+        // (ví dụ Asia/Saigon) thì phiên sẽ "trẻ" hơn thực tế nhiều giờ và các
+        // mốc idle/absolute timeout bị kéo dài sai. Quy đổi tường minh tại UTC.
+        return timestamp == null ? null
+                : LocalDateTime.ofInstant(timestamp.toInstant(), ZoneOffset.UTC);
     }
 }

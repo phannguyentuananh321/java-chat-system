@@ -1,6 +1,7 @@
 package edu.hcmus.chat.user.service;
 
 import edu.hcmus.chat.common.model.GenderType;
+import edu.hcmus.chat.user.session.SessionValidationResult;
 
 import java.time.LocalDate;
 
@@ -36,7 +37,35 @@ public interface AuthService {
 
     LogoutResult logout();
 
+    /**
+     * Đóng một phiên cụ thể (dùng khi thu hồi phiên chạy nền). Chỉ xoá
+     * {@code SessionContext} nếu {@code sessionId} vẫn là phiên hiện tại.
+     */
     LogoutResult logout(long sessionId);
 
-    boolean touchSession();
+    /**
+     * Chỉ kiểm tra trạng thái phiên, không cập nhật {@code last_seen_at}.
+     * Dùng cho nhịp heartbeat khi người dùng không có hoạt động.
+     */
+    SessionValidationResult validateSession();
+
+    /**
+     * Như {@link #validateSession()} nhưng gắn với phiên {@code expectedSessionId}
+     * tại thời điểm heartbeat bắt đầu. Nếu phiên hiện tại đã khác, trả
+     * {@link SessionValidationResult#SUPERSEDED} và không đụng CSDL/state.
+     */
+    SessionValidationResult validateSession(long expectedSessionId);
+
+    /**
+     * Kiểm tra phiên rồi cập nhật {@code last_seen_at} nếu còn hợp lệ.
+     * Heartbeat chỉ cập nhật last_seen, không đụng {@code login_at}, nên
+     * absolute timeout 12 giờ không bị kéo dài.
+     */
+    SessionValidationResult touchSession();
+
+    /**
+     * Như {@link #touchSession()} nhưng gắn với một phiên cụ thể. Nếu phiên
+     * hiện tại đã khác, trả {@link SessionValidationResult#SUPERSEDED}.
+     */
+    SessionValidationResult touchSession(long expectedSessionId);
 }

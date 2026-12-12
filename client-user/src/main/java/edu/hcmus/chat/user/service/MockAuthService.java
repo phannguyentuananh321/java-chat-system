@@ -1,6 +1,7 @@
 package edu.hcmus.chat.user.service;
 
 import edu.hcmus.chat.common.model.GenderType;
+import edu.hcmus.chat.user.session.SessionValidationResult;
 
 import java.time.LocalDate;
 
@@ -51,7 +52,22 @@ public class MockAuthService implements AuthService {
     }
 
     @Override
-    public boolean touchSession() {
-        return true;
+    public SessionValidationResult validateSession() {
+        return SessionValidationResult.VALID;
+    }
+
+    @Override
+    public SessionValidationResult validateSession(long expectedSessionId) {
+        return SessionValidationResult.VALID;
+    }
+
+    @Override
+    public SessionValidationResult touchSession() {
+        return SessionValidationResult.VALID;
+    }
+
+    @Override
+    public SessionValidationResult touchSession(long expectedSessionId) {
+        return SessionValidationResult.VALID;
     }
 }

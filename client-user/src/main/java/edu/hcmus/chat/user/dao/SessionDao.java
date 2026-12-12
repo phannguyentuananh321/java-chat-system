@@ -18,6 +18,13 @@ public interface SessionDao {
 
     Optional<UserSession> findById(long sessionId);
 
+    /**
+     * Đọc và khoá phiên trong transaction hiện tại. Dùng để kiểm tra phiên
+     * còn hiệu lực/đúng chủ sở hữu trước khi đổi mật khẩu, tránh TOCTOU với
+     * logout hoặc thu hồi phiên đồng thời.
+     */
+    Optional<UserSession> findByIdForUpdate(Connection connection, long sessionId);
+
     int closeSession(long sessionId, Instant now);
 
     int closeAllSessions(Connection connection, int userId, Instant now);

@@ -138,6 +138,6 @@ public class UserProfileServiceImplement implements UserProfileService {
     }
 
     private static Integer currentUserId() {
-        return SessionContext.isSignedIn() ? SessionContext.currentUserId() : null;
+        return SessionContext.isOperational() ? SessionContext.currentUserId() : null;
     }
 }

@@ -18,14 +18,19 @@ import edu.hcmus.chat.user.dao.UserDaoImplement;
 import edu.hcmus.chat.user.security.TokenUtil;
 import edu.hcmus.chat.user.session.SessionContext;
 import edu.hcmus.chat.user.session.SessionPolicy;
+import edu.hcmus.chat.user.session.SessionValidationResult;
 import org.mindrot.jbcrypt.BCrypt;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Optional;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 public class AuthServiceImplement implements AuthService {
+
+    private static final Logger LOGGER = Logger.getLogger(AuthServiceImplement.class.getName());
 
     private static final int BCRYPT_ROUNDS = 12;
     private static final int MIN_PASSWORD_LENGTH = 8;
@@ -241,13 +246,27 @@ public class AuthServiceImplement implements AuthService {
 
     @Override
     public boolean changePassword(String username, String oldPassword, String newPassword) {
-        return changePassword(username, oldPassword, newPassword, SessionContext.currentSessionId());
+        if (!SessionContext.isOperational()) {
+            return false;
+        }
+
+        String currentUsername = SessionContext.currentUsername();
+        long sessionId = SessionContext.currentSessionId();
+        if (currentUsername == null || username == null
+                || !currentUsername.equals(username.trim()) || sessionId <= 0) {
+            return false;
+        }
+
+        // Việc xác minh phiên thuộc đúng tài khoản được thực hiện bên trong
+        // transaction của changePassword(...) để tránh TOCTOU.
+        return changePassword(currentUsername, oldPassword, newPassword, sessionId);
     }
 
     @Override
     public boolean changePassword(String username, String oldPassword, String newPassword, long currentSessionId) {
         if (isBlank(username) || oldPassword == null || oldPassword.isEmpty()
-                || newPassword == null || newPassword.length() < MIN_PASSWORD_LENGTH) {
+                || newPassword == null || newPassword.length() < MIN_PASSWORD_LENGTH
+                || currentSessionId <= 0) {
             return false;
         }
 
@@ -262,6 +281,18 @@ public class AuthServiceImplement implements AuthService {
                 }
 
                 User user = maybeUser.get();
+                Optional<UserSession> maybeSession =
+                        sessionDao.findByIdForUpdate(connection, currentSessionId);
+                if (maybeSession.isEmpty()) {
+                    return false;
+                }
+                UserSession session = maybeSession.get();
+                if (session.logoutAt() != null
+                        || session.userId() != user.userId()
+                        || SessionPolicy.isExpired(session, now)) {
+                    return false;
+                }
+
                 if (user.accountStatus() != AccountStatus.ACTIVE) {
                     return false;
                 }
@@ -276,11 +307,7 @@ public class AuthServiceImplement implements AuthService {
                     throw new DataAccessException("Không cập nhật được mật khẩu, huỷ transaction");
                 }
 
-                if (currentSessionId > 0) {
-                    sessionDao.closeOtherSessions(connection, user.userId(), currentSessionId, now);
-                } else {
-                    sessionDao.closeAllSessions(connection, user.userId(), now);
-                }
+                sessionDao.closeOtherSessions(connection, user.userId(), currentSessionId, now);
                 return true;
             });
         } catch (IllegalArgumentException | DataAccessException e) {
@@ -300,7 +327,10 @@ public class AuthServiceImplement implements AuthService {
 
     @Override
     public LogoutResult logout(long sessionId) {
-        SessionContext.signOut();
+        // Chỉ xoá trạng thái cục bộ nếu phiên cần đóng vẫn là phiên hiện tại.
+        // Tránh trường hợp tác vụ thu hồi chạy nền kết thúc muộn và đăng xuất
+        // nhầm một phiên mới vừa đăng nhập.
+        SessionContext.signOutIfCurrent(sessionId);
         if (sessionId <= 0) {
             return LogoutResult.SUCCESS;
         }
@@ -308,29 +338,79 @@ public class AuthServiceImplement implements AuthService {
     }
 
     @Override
-    public boolean touchSession() {
-        long sessionId = SessionContext.currentSessionId();
-        if (sessionId <= 0) {
-            return false;
+    public SessionValidationResult validateSession() {
+        return validateSession(SessionContext.currentSessionId());
+    }
+
+    @Override
+    public SessionValidationResult validateSession(long expectedSessionId) {
+        return checkSession(expectedSessionId, false);
+    }
+
+    @Override
+    public SessionValidationResult touchSession() {
+        return touchSession(SessionContext.currentSessionId());
+    }
+
+    @Override
+    public SessionValidationResult touchSession(long expectedSessionId) {
+        return checkSession(expectedSessionId, true);
+    }
+
+    /**
+     * Xác minh phiên {@code expectedSessionId}. Trả {@code SUPERSEDED} ngay khi
+     * phiên hiện tại đã khác, trước khi chạm CSDL hay {@link SessionContext},
+     * để worker nền của phiên cũ không thể tác động phiên mới.
+     *
+     * <p>Trả {@code UNVERIFIABLE} khi không đọc/ghi được CSDL; khi đó cố ý
+     * <b>không</b> {@code signOut()} để monitor còn thử lại.</p>
+     */
+    private SessionValidationResult checkSession(long expectedSessionId, boolean touch) {
+        if (expectedSessionId <= 0) {
+            return SessionValidationResult.EXPIRED;
+        }
+        if (SessionContext.currentSessionId() != expectedSessionId) {
+            return SessionValidationResult.SUPERSEDED;
         }
 
         Instant now = clock.instant();
         try {
-            Optional<UserSession> maybeSession = sessionDao.findById(sessionId);
+            Optional<UserSession> maybeSession = sessionDao.findById(expectedSessionId);
             if (maybeSession.isEmpty() || maybeSession.get().logoutAt() != null) {
-                SessionContext.signOut();
-                return false;
+                SessionContext.signOutIfCurrent(expectedSessionId);
+                return SessionValidationResult.EXPIRED;
             }
-            if (SessionPolicy.isExpired(maybeSession.get(), now)) {
-                sessionDao.closeSession(sessionId, now);
-                SessionContext.signOut();
-                return false;
+
+            UserSession session = maybeSession.get();
+            if (SessionPolicy.isExpired(session, now)) {
+                closeExpiredSession(expectedSessionId, now);
+                SessionContext.signOutIfCurrent(expectedSessionId);
+                return SessionValidationResult.EXPIRED;
             }
-            sessionDao.touch(sessionId, now);
-            return true;
+
+            // Phiên có thể đã bị logout/đăng nhập lại trong lúc đọc CSDL.
+            if (SessionContext.currentSessionId() != expectedSessionId) {
+                return SessionValidationResult.SUPERSEDED;
+            }
+
+            if (touch) {
+                sessionDao.touch(expectedSessionId, now);
+            }
+            return SessionValidationResult.VALID;
         } catch (DataAccessException e) {
-            // Lỗi CSDL tạm thời không nên đá người dùng ra; heartbeat sau thử lại.
-            return true;
+            // Chưa biết phiên còn hiệu lực hay không; caller theo dõi và
+            // fail-safe nếu tình trạng kéo dài.
+            return SessionValidationResult.UNVERIFIABLE;
+        }
+    }
+
+    private void closeExpiredSession(long sessionId, Instant now) {
+        try {
+            sessionDao.closeSession(sessionId, now);
+        } catch (DataAccessException e) {
+            // Phiên đã hết hạn theo chính sách; đóng được hay không không làm
+            // nó dùng lại được. Ghi log để còn dọn dẹp sau.
+            LOGGER.log(Level.FINE, "Không đóng được phiên đã hết hạn " + sessionId, e);
         }
     }
 

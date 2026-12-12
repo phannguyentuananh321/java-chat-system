@@ -15,6 +15,7 @@ import edu.hcmus.chat.user.dao.UserDao;
 import edu.hcmus.chat.user.model.UserProfile;
 import edu.hcmus.chat.user.security.TokenUtil;
 import edu.hcmus.chat.user.session.SessionContext;
+import edu.hcmus.chat.user.session.SessionValidationResult;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -354,6 +355,97 @@ class AuthServiceTest {
         assertEquals(hashBefore, store.usersById.get(1).passwordHash());
     }
 
+    @Test
+    void changePasswordRejectsUnverifiedSession() {
+        long session = createSession(1, START);
+        SessionContext.signIn(1, "alice", session);
+        SessionContext.markUnverifiable();
+        String hashBefore = store.usersById.get(1).passwordHash();
+
+        assertFalse(service.changePassword("alice", OLD_PASSWORD, NEW_PASSWORD));
+
+        assertEquals(hashBefore, store.usersById.get(1).passwordHash(),
+                "phiên chưa xác minh không được đổi mật khẩu");
+    }
+
+    @Test
+    void changePasswordThreeArgKeepsCurrentSessionAndClosesOthers() {
+        long currentSession = createSession(1, START);
+        long otherSession = createSession(1, START);
+        SessionContext.signIn(1, "alice", currentSession);
+
+        assertTrue(service.changePassword("alice", OLD_PASSWORD, NEW_PASSWORD));
+
+        assertTrue(BCrypt.checkpw(NEW_PASSWORD, store.usersById.get(1).passwordHash()));
+        assertNull(store.sessions.get(currentSession).logoutAt, "giữ phiên hiện tại");
+        assertNotNull(store.sessions.get(otherSession).logoutAt, "đóng phiên khác");
+        assertEquals(1, store.findForUpdateCalls,
+                "phiên phải được đọc/khoá bên trong transaction");
+    }
+
+    @Test
+    void changePasswordRejectsExpiredCurrentSession() {
+        long session = createSession(1, START);
+        SessionContext.signIn(1, "alice", session);
+        clock.advance(Duration.ofMinutes(31));
+        String hashBefore = store.usersById.get(1).passwordHash();
+
+        assertFalse(service.changePassword("alice", OLD_PASSWORD, NEW_PASSWORD));
+
+        assertEquals(hashBefore, store.usersById.get(1).passwordHash(),
+                "phiên idle timeout không được đổi mật khẩu");
+    }
+
+    @Test
+    void changePasswordRejectsRevokedCurrentSession() {
+        long session = createSession(1, START);
+        SessionContext.signIn(1, "alice", session);
+        store.sessions.get(session).logoutAt = START;
+        String hashBefore = store.usersById.get(1).passwordHash();
+
+        assertFalse(service.changePassword("alice", OLD_PASSWORD, NEW_PASSWORD));
+
+        assertEquals(hashBefore, store.usersById.get(1).passwordHash(),
+                "phiên đã bị thu hồi không được đổi mật khẩu");
+    }
+
+    @Test
+    void changePasswordRejectsMissingCurrentSession() {
+        String hashBefore = store.usersById.get(1).passwordHash();
+
+        assertFalse(service.changePassword("alice", OLD_PASSWORD, NEW_PASSWORD, 0));
+
+        assertEquals(hashBefore, store.usersById.get(1).passwordHash(),
+                "không được đổi mật khẩu khi không có phiên hiện tại");
+    }
+
+    @Test
+    void changePasswordRejectsUsernameThatIsNotTheCurrentAccount() {
+        addUser(2, "bob");
+        long session = createSession(1, START);
+        SessionContext.signIn(1, "alice", session);
+        String bobHashBefore = store.usersById.get(2).passwordHash();
+
+        assertFalse(service.changePassword("bob", OLD_PASSWORD, NEW_PASSWORD));
+
+        assertEquals(bobHashBefore, store.usersById.get(2).passwordHash(),
+                "không được đổi mật khẩu của tài khoản khác");
+        assertTrue(BCrypt.checkpw(OLD_PASSWORD, store.usersById.get(1).passwordHash()));
+    }
+
+    @Test
+    void changePasswordRejectsSessionBelongingToAnotherUser() {
+        addUser(2, "bob");
+        long sessionOfBob = createSession(2, START);
+        SessionContext.signIn(1, "alice", sessionOfBob);
+        String aliceHashBefore = store.usersById.get(1).passwordHash();
+
+        assertFalse(service.changePassword("alice", OLD_PASSWORD, NEW_PASSWORD));
+
+        assertEquals(aliceHashBefore, store.usersById.get(1).passwordHash(),
+                "session_id không khớp user_id thì phải từ chối");
+    }
+
     // --------------------------------------------------------------- logout
 
     @Test
@@ -380,15 +472,30 @@ class AuthServiceTest {
     }
 
     @Test
+    void logoutBySessionIdDoesNotClearANewerLocalSession() {
+        long oldSession = createSession(1, START);
+        long newSession = createSession(1, START.plusSeconds(5));
+        SessionContext.signIn(1, "alice", newSession);
+
+        assertEquals(LogoutResult.SUCCESS, service.logout(oldSession));
+
+        assertTrue(SessionContext.isSignedIn(), "thu hồi phiên cũ không được đăng xuất phiên mới");
+        assertEquals(newSession, SessionContext.currentSessionId());
+        assertNotNull(store.sessions.get(oldSession).logoutAt);
+        assertNull(store.sessions.get(newSession).logoutAt);
+    }
+
+    @Test
     void touchSessionClosesExpiredSession() {
         long sessionId = createSession(1, START);
         SessionContext.signIn(1, "alice", sessionId);
 
         clock.advance(Duration.ofMinutes(31));
 
-        assertFalse(service.touchSession());
+        assertEquals(SessionValidationResult.EXPIRED, service.touchSession());
         assertFalse(SessionContext.isSignedIn());
         assertNotNull(store.sessions.get(sessionId).logoutAt);
+        assertEquals(0, store.touchCalls, "phiên hết hạn không được touch");
     }
 
     @Test
@@ -398,8 +505,115 @@ class AuthServiceTest {
 
         clock.advance(Duration.ofMinutes(10));
 
-        assertTrue(service.touchSession());
+        assertEquals(SessionValidationResult.VALID, service.touchSession());
         assertEquals(clock.instant(), store.sessions.get(sessionId).lastSeenAt);
+        assertEquals(1, store.touchCalls);
+    }
+
+    @Test
+    void validateSessionChecksWithoutTouchingLastSeen() {
+        long sessionId = createSession(1, START);
+        SessionContext.signIn(1, "alice", sessionId);
+
+        clock.advance(Duration.ofMinutes(10));
+
+        assertEquals(SessionValidationResult.VALID, service.validateSession());
+        assertEquals(START, store.sessions.get(sessionId).lastSeenAt);
+        assertEquals(0, store.touchCalls);
+    }
+
+    @Test
+    void validateSessionClosesExpiredSessionAndSignsOut() {
+        long sessionId = createSession(1, START);
+        SessionContext.signIn(1, "alice", sessionId);
+
+        clock.advance(Duration.ofMinutes(31));
+
+        assertEquals(SessionValidationResult.EXPIRED, service.validateSession());
+        assertNotNull(store.sessions.get(sessionId).logoutAt, "EXPIRED phải đóng phiên trong CSDL");
+        assertFalse(SessionContext.isSignedIn());
+    }
+
+    @Test
+    void heartbeatCannotExtendAbsoluteLifetime() {
+        long sessionId = createSession(1, START);
+        SessionContext.signIn(1, "alice", sessionId);
+        FakeSession session = store.sessions.get(sessionId);
+
+        clock.advance(Duration.ofHours(11).plusMinutes(59));
+        session.lastSeenAt = clock.instant();
+
+        clock.advance(Duration.ofMinutes(2));
+
+        assertEquals(SessionValidationResult.EXPIRED, service.validateSession(),
+                "login_at + 12h phải thắng last_seen_at");
+        assertNotNull(session.logoutAt);
+    }
+
+    @Test
+    void expiredOrRevokedSessionCannotBeRevalidated() {
+        long sessionId = createSession(1, START);
+        SessionContext.signIn(1, "alice", sessionId);
+        store.sessions.get(sessionId).logoutAt = START;
+
+        assertEquals(SessionValidationResult.EXPIRED, service.validateSession());
+        assertFalse(SessionContext.isSignedIn());
+        assertEquals(SessionValidationResult.EXPIRED, service.touchSession());
+    }
+
+    @Test
+    void databaseFailureIsUnverifiableAndKeepsLocalSession() {
+        long sessionId = createSession(1, START);
+        SessionContext.signIn(1, "alice", sessionId);
+        store.failNextFindSession = true;
+
+        assertEquals(SessionValidationResult.UNVERIFIABLE, service.touchSession());
+        assertTrue(SessionContext.isSignedIn(), "lỗi tạm thời chưa được đá người dùng ra");
+        assertNull(store.sessions.get(sessionId).logoutAt);
+    }
+
+    @Test
+    void sessionValidationRequiresSignedInState() {
+        SessionContext.signOut();
+
+        assertEquals(SessionValidationResult.EXPIRED, service.validateSession());
+        assertEquals(SessionValidationResult.EXPIRED, service.touchSession());
+    }
+
+    // ------------------------------------------- heartbeat / phiên bị thay thế
+
+    @Test
+    void staleSessionIdIsSupersededWithoutTouchingNewSession() {
+        long oldSession = createSession(1, START);
+        long newSession = createSession(1, START);
+        SessionContext.signIn(1, "alice", newSession);
+
+        assertEquals(SessionValidationResult.SUPERSEDED, service.validateSession(oldSession));
+        assertEquals(SessionValidationResult.SUPERSEDED, service.touchSession(oldSession));
+
+        assertTrue(SessionContext.isSignedIn());
+        assertEquals(1, SessionContext.currentUserId().intValue());
+        assertEquals(newSession, SessionContext.currentSessionId());
+        assertNull(store.sessions.get(oldSession).logoutAt,
+                "heartbeat cũ không được đóng phiên cũ lẫn phiên mới");
+        assertEquals(0, store.touchCalls);
+    }
+
+    @Test
+    void expiredCheckCannotSignOutNewSessionThatAppearsMidFlight() {
+        long oldSession = createSession(1, START);
+        long newSession = createSession(1, START);
+        SessionContext.signIn(1, "alice", oldSession);
+        store.onFindSession = () -> SessionContext.signIn(1, "alice", newSession);
+        clock.advance(Duration.ofMinutes(31));
+
+        assertEquals(SessionValidationResult.EXPIRED, service.validateSession(oldSession));
+
+        assertTrue(SessionContext.isSignedIn(), "EXPIRED của phiên cũ không được signOut phiên mới");
+        assertEquals(1, SessionContext.currentUserId().intValue());
+        assertEquals(newSession, SessionContext.currentSessionId());
+        assertNotNull(store.sessions.get(oldSession).logoutAt, "phiên cũ vẫn phải bị đóng");
+        assertNull(store.sessions.get(newSession).logoutAt);
     }
 
     // -------------------------------------------------------------- helpers
@@ -408,6 +622,14 @@ class AuthServiceTest {
         FakeSession session = new FakeSession(store.nextSessionId++, userId, loginAt, loginAt, null);
         store.sessions.put(session.id, session);
         return session.id;
+    }
+
+    private void addUser(int userId, String username) {
+        String hash = BCrypt.hashpw(OLD_PASSWORD, BCrypt.gensalt(4));
+        store.addUser(new User(userId, username, hash, false, username,
+                username + "@example.com", "", LocalDate.of(2000, 1, 1),
+                GenderType.OTHER, AccountStatus.ACTIVE, UserRole.USER,
+                null, null, LocalDateTime.now(clock), null, null));
     }
 
     private static User withStatus(User user, AccountStatus status) {
@@ -447,6 +669,11 @@ class AuthServiceTest {
         boolean failNextPasswordUpdate;
         boolean failNextCloseSessions;
         boolean failNextCloseSession;
+        boolean failNextFindSession;
+        Runnable onFindSession;
+        boolean transactionActive;
+        int touchCalls;
+        int findForUpdateCalls;
 
         void addUser(User user) {
             usersById.put(user.userId(), user);
@@ -639,6 +866,13 @@ class AuthServiceTest {
 
         @Override
         public Optional<UserSession> findById(long sessionId) {
+            if (store.failNextFindSession) {
+                store.failNextFindSession = false;
+                throw new DataAccessException("CSDL lỗi khi đọc phiên");
+            }
+            if (store.onFindSession != null) {
+                store.onFindSession.run();
+            }
             FakeSession session = store.sessions.get(sessionId);
             if (session == null) {
                 return Optional.empty();
@@ -647,6 +881,15 @@ class AuthServiceTest {
                     LocalDateTime.ofInstant(session.loginAt, ZoneOffset.UTC),
                     LocalDateTime.ofInstant(session.lastSeenAt, ZoneOffset.UTC),
                     session.logoutAt == null ? null : LocalDateTime.ofInstant(session.logoutAt, ZoneOffset.UTC)));
+        }
+
+        @Override
+        public Optional<UserSession> findByIdForUpdate(Connection connection, long sessionId) {
+            if (!store.transactionActive) {
+                throw new AssertionError("findByIdForUpdate phải chạy trong transaction");
+            }
+            store.findForUpdateCalls++;
+            return findById(sessionId);
         }
 
         @Override
@@ -707,6 +950,7 @@ class AuthServiceTest {
 
         @Override
         public void touch(long sessionId, Instant now) {
+            store.touchCalls++;
             FakeSession session = store.sessions.get(sessionId);
             if (session != null && session.logoutAt == null) {
                 session.lastSeenAt = now;
@@ -821,6 +1065,7 @@ class AuthServiceTest {
         @Override
         public synchronized <T> T inTransaction(TransactionWork<T> work) {
             FakeStore snapshot = store.snapshot();
+            store.transactionActive = true;
             try {
                 return work.run(null);
             } catch (RuntimeException e) {
@@ -829,6 +1074,8 @@ class AuthServiceTest {
             } catch (SQLException e) {
                 store.restore(snapshot);
                 throw new DataAccessException("transaction giả lập lỗi", e);
+            } finally {
+                store.transactionActive = false;
             }
         }
     }
