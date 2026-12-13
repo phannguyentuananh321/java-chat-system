@@ -109,6 +109,21 @@ class AuthServiceMySqlIntegrationTest {
     }
 
     @Test
+    void registerRejectsInvalidInputAtServiceBeforeDatabase() {
+        assertFalse(service.register("ab", OLD_PASSWORD, "Bob", "bob@example.com",
+                "", null, edu.hcmus.chat.common.model.GenderType.MALE),
+                "username dưới 3 ký tự");
+        assertFalse(service.register("validuser", "abc1234", "Bob", "bob@example.com",
+                "", null, edu.hcmus.chat.common.model.GenderType.MALE),
+                "mật khẩu 7 ký tự");
+        assertFalse(service.register("validuser", OLD_PASSWORD, "Bob", "bob-at-example.com",
+                "", null, edu.hcmus.chat.common.model.GenderType.MALE),
+                "email thiếu @");
+        assertTrue(userDao.findByUsername("validuser").isEmpty(),
+                "không được lưu tài khoản khi dữ liệu đầu vào không hợp lệ");
+    }
+
+    @Test
     void resetPasswordIsAtomicAndClosesAllSessions() {
         long sessionId = sessionDao.createSession(userId, clock.instant());
 

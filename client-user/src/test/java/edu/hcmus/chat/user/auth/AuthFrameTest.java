@@ -110,14 +110,18 @@ class AuthFrameTest {
         frame = createFrame();
 
         JTextField usernameField = findTextField(frame, "Tên đăng nhập (chữ cái, số)");
+        JTextField fullNameField = findTextField(frame, "Họ và tên");
         JTextField emailField = findTextField(frame, "Email sinh viên (nhận mã / mật khẩu)");
         JTextField dateField = findTextField(frame, "Ngày sinh (yyyy-MM-dd, có thể bỏ trống)");
         JButton registerButton = findButton(frame, "Tạo tài khoản");
         runOnEdt(findButton(frame, "Chưa có tài khoản? Đăng ký ngay")::doClick);
         runOnEdt(() -> {
             usernameField.setText("alice");
+            fullNameField.setText("Alice Nguyen");
             emailField.setText("alice@student.edu.vn");
             dateField.setText("2000-01-02");
+            findPasswordField(frame, 1).setText("password123");
+            findPasswordField(frame, 2).setText("password123");
         });
 
         try {
@@ -168,12 +172,14 @@ class AuthFrameTest {
         frame = createFrame();
 
         JTextField tokenField = findTextField(frame, "Mã xác minh trong email");
-        JPasswordField newPasswordField = findPasswordField(frame, 2);
+        JPasswordField newPasswordField = findPasswordField(frame, 3);
+        JPasswordField confirmNewPasswordField = findPasswordField(frame, 4);
         JButton confirmButton = findButton(frame, "Đặt lại mật khẩu");
         runOnEdt(findButton(frame, "Quên mật khẩu?")::doClick);
         runOnEdt(() -> {
             tokenField.setText("123456");
             newPasswordField.setText("newPassword123");
+            confirmNewPasswordField.setText("newPassword123");
         });
 
         try {
@@ -184,6 +190,8 @@ class AuthFrameTest {
             assertFalse(authService.confirmOnEdt.get(), "confirmPasswordReset không được chạy trên EDT");
             assertEquals("123456", authService.confirmToken.get());
             assertEquals("", callOnEdt(tokenField::getText), "token phải được xoá sau khi đặt lại thành công");
+            assertEquals("", callOnEdt(() -> new String(confirmNewPasswordField.getPassword())),
+                    "ô xác nhận mật khẩu mới cũng phải được xoá sau khi đặt lại thành công");
             assertEquals("", callOnEdt(() -> new String(newPasswordField.getPassword())));
             assertTrue(callOnEdt(confirmButton::isEnabled), "nút phải bật lại sau khi hoàn thành");
             assertEquals("Đặt lại mật khẩu", callOnEdt(confirmButton::getText));
@@ -199,7 +207,10 @@ class AuthFrameTest {
 
         JTextField usernameField = findTextField(frame, "Tên đăng nhập");
         JButton loginButton = findButton(frame, "Đăng nhập");
-        runOnEdt(() -> usernameField.setText("alice"));
+        runOnEdt(() -> {
+            usernameField.setText("alice");
+            findPasswordField(frame, 0).setText("secret");
+        });
 
         try {
             runOnEdt(loginButton::doClick);
@@ -228,7 +239,7 @@ class AuthFrameTest {
         JButton confirmButton = findButton(frame, "Đặt lại mật khẩu");
         JTextField emailField = findTextField(frame, "Địa chỉ email của bạn");
         JTextField tokenField = findTextField(frame, "Mã xác minh trong email");
-        JPasswordField newPasswordField = findPasswordField(frame, 2);
+        JPasswordField newPasswordField = findPasswordField(frame, 3);
         runOnEdt(findButton(frame, "Quên mật khẩu?")::doClick);
         runOnEdt(() -> emailField.setText("alice@student.edu.vn"));
 
@@ -254,6 +265,7 @@ class AuthFrameTest {
             runOnEdt(() -> {
                 tokenField.setText("123456");
                 newPasswordField.setText("newPassword123");
+                findPasswordField(frame, 4).setText("newPassword123");
             });
             runOnEdt(confirmButton::doClick);
             waitForMessageCount(2);
@@ -276,11 +288,13 @@ class AuthFrameTest {
         JButton sendButton = findButton(frame, "Gửi mã xác minh");
         JButton confirmButton = findButton(frame, "Đặt lại mật khẩu");
         JTextField tokenField = findTextField(frame, "Mã xác minh trong email");
-        JPasswordField newPasswordField = findPasswordField(frame, 2);
+        JPasswordField newPasswordField = findPasswordField(frame, 3);
+        JPasswordField confirmNewPasswordField = findPasswordField(frame, 4);
         runOnEdt(findButton(frame, "Quên mật khẩu?")::doClick);
         runOnEdt(() -> {
             tokenField.setText("123456");
             newPasswordField.setText("newPassword123");
+            confirmNewPasswordField.setText("newPassword123");
         });
 
         try {
@@ -374,7 +388,13 @@ class AuthFrameTest {
         JButton forgotBackButton = findButton(frame, "Quay lại màn hình Đăng nhập");
 
         runOnEdt(goRegisterButton::doClick);
-        runOnEdt(() -> registerUsernameField.setText("carol"));
+        runOnEdt(() -> {
+            registerUsernameField.setText("carol");
+            findTextField(frame, "Họ và tên").setText("Carol Nguyen");
+            findTextField(frame, "Email sinh viên (nhận mã / mật khẩu)").setText("carol@student.edu.vn");
+            findPasswordField(frame, 1).setText("password123");
+            findPasswordField(frame, 2).setText("password123");
+        });
 
         try {
             runOnEdt(registerButton::doClick);
@@ -461,7 +481,10 @@ class AuthFrameTest {
         JTextField usernameField = findTextField(frame, "Tên đăng nhập");
         JButton loginButton = findButton(frame, "Đăng nhập");
         JButton goRegisterButton = findButton(frame, "Chưa có tài khoản? Đăng ký ngay");
-        runOnEdt(() -> usernameField.setText("alice"));
+        runOnEdt(() -> {
+            usernameField.setText("alice");
+            findPasswordField(frame, 0).setText("secret");
+        });
 
         try {
             runOnEdt(loginButton::doClick);
@@ -501,7 +524,10 @@ class AuthFrameTest {
 
         JTextField usernameField = findTextField(frame, "Tên đăng nhập");
         JButton loginButton = findButton(frame, "Đăng nhập");
-        runOnEdt(() -> usernameField.setText("alice"));
+        runOnEdt(() -> {
+            usernameField.setText("alice");
+            findPasswordField(frame, 0).setText("secret");
+        });
 
         try {
             runOnEdt(loginButton::doClick);
@@ -540,6 +566,13 @@ class AuthFrameTest {
 
         JButton registerButton = findButton(frame, "Tạo tài khoản");
         runOnEdt(findButton(frame, "Chưa có tài khoản? Đăng ký ngay")::doClick);
+        runOnEdt(() -> {
+            findTextField(frame, "Tên đăng nhập (chữ cái, số)").setText("carol");
+            findTextField(frame, "Họ và tên").setText("Carol Nguyen");
+            findTextField(frame, "Email sinh viên (nhận mã / mật khẩu)").setText("carol@student.edu.vn");
+            findPasswordField(frame, 1).setText("password123");
+            findPasswordField(frame, 2).setText("password123");
+        });
         runOnEdt(() -> frame.throwOnNextMessage = true);
 
         try {
@@ -586,7 +619,10 @@ class AuthFrameTest {
 
         JTextField usernameField = findTextField(frame, "Tên đăng nhập");
         JButton loginButton = findButton(frame, "Đăng nhập");
-        runOnEdt(() -> usernameField.setText("alice"));
+        runOnEdt(() -> {
+            usernameField.setText("alice");
+            findPasswordField(frame, 0).setText("secret");
+        });
 
         try {
             runOnEdt(loginButton::doClick);
@@ -629,7 +665,10 @@ class AuthFrameTest {
 
         JTextField usernameField = findTextField(frame, "Tên đăng nhập");
         JButton loginButton = findButton(frame, "Đăng nhập");
-        runOnEdt(() -> usernameField.setText("alice"));
+        runOnEdt(() -> {
+            usernameField.setText("alice");
+            findPasswordField(frame, 0).setText("secret");
+        });
 
         try {
             runOnEdt(loginButton::doClick);
@@ -681,7 +720,10 @@ class AuthFrameTest {
         JButton loginButton = findButton(frame, "Đăng nhập");
         JButton registerButton = findButton(frame, "Tạo tài khoản");
         JButton goRegisterButton = findButton(frame, "Chưa có tài khoản? Đăng ký ngay");
-        runOnEdt(() -> loginUsernameField.setText("alice"));
+        runOnEdt(() -> {
+            loginUsernameField.setText("alice");
+            findPasswordField(frame, 0).setText("secret");
+        });
 
         try {
             runOnEdt(loginButton::doClick);
@@ -689,7 +731,13 @@ class AuthFrameTest {
 
             runOnEdt(goRegisterButton::doClick);
             assertCurrentCard(AuthFrame.CARD_REGISTER);
-            runOnEdt(() -> registerUsernameField.setText("bob-reg"));
+            runOnEdt(() -> {
+                registerUsernameField.setText("bob_reg");
+                findTextField(frame, "Họ và tên").setText("Bob Reg");
+                findTextField(frame, "Email sinh viên (nhận mã / mật khẩu)").setText("bob@student.edu.vn");
+                findPasswordField(frame, 1).setText("password123");
+                findPasswordField(frame, 2).setText("password123");
+            });
 
             runOnEdt(registerButton::doClick);
             assertEquals(0, authService.registerCalls.get(),
@@ -702,6 +750,13 @@ class AuthFrameTest {
             assertTrue(callOnEdt(loginButton::isEnabled));
 
             // Sau khi request trước kết thúc, submit thao tác mới hoạt động bình thường.
+            runOnEdt(() -> {
+                registerUsernameField.setText("bob_reg");
+                findTextField(frame, "Họ và tên").setText("Bob Reg");
+                findTextField(frame, "Email sinh viên (nhận mã / mật khẩu)").setText("bob@student.edu.vn");
+                findPasswordField(frame, 1).setText("password123");
+                findPasswordField(frame, 2).setText("password123");
+            });
             runOnEdt(registerButton::doClick);
             waitForMessageCount(2);
             runOnEdt(() -> { });
@@ -735,7 +790,13 @@ class AuthFrameTest {
         JButton backToLoginButton = findButton(frame, "Đã có tài khoản? Quay lại Đăng nhập");
 
         runOnEdt(goRegisterButton::doClick);
-        runOnEdt(() -> registerUsernameField.setText("carol"));
+        runOnEdt(() -> {
+            registerUsernameField.setText("carol");
+            findTextField(frame, "Họ và tên").setText("Carol Nguyen");
+            findTextField(frame, "Email sinh viên (nhận mã / mật khẩu)").setText("carol@student.edu.vn");
+            findPasswordField(frame, 1).setText("password123");
+            findPasswordField(frame, 2).setText("password123");
+        });
 
         try {
             runOnEdt(registerButton::doClick);
@@ -743,7 +804,10 @@ class AuthFrameTest {
 
             runOnEdt(backToLoginButton::doClick);
             assertCurrentCard(AuthFrame.CARD_LOGIN);
-            runOnEdt(() -> loginUsernameField.setText("alice"));
+            runOnEdt(() -> {
+                loginUsernameField.setText("alice");
+                findPasswordField(frame, 0).setText("secret");
+            });
 
             runOnEdt(loginButton::doClick);
             assertEquals(0, authService.loginCalls.get(),
@@ -772,6 +836,132 @@ class AuthFrameTest {
             if (authService.registerRelease != null) {
                 authService.registerRelease.countDown();
             }
+            disposeFrame();
+        }
+    }
+
+    @Test
+    void registerMismatchAndShortPasswordDoNotCallService() throws Exception {
+        frame = createFrame();
+
+        JTextField usernameField = findTextField(frame, "Tên đăng nhập (chữ cái, số)");
+        JTextField fullNameField = findTextField(frame, "Họ và tên");
+        JTextField emailField = findTextField(frame, "Email sinh viên (nhận mã / mật khẩu)");
+        JPasswordField passwordField = findPasswordField(frame, 1);
+        JPasswordField confirmPasswordField = findPasswordField(frame, 2);
+        JButton registerButton = findButton(frame, "Tạo tài khoản");
+        runOnEdt(findButton(frame, "Chưa có tài khoản? Đăng ký ngay")::doClick);
+        runOnEdt(() -> {
+            usernameField.setText("alice");
+            fullNameField.setText("Alice Nguyen");
+            emailField.setText("alice@student.edu.vn");
+            passwordField.setText("password123");
+            confirmPasswordField.setText("password999");
+        });
+
+        try {
+            runOnEdt(registerButton::doClick);
+
+            assertEquals(List.of("Mật khẩu nhập lại không khớp."), frame.messages);
+            assertEquals(0, authService.registerCalls.get(),
+                    "mật khẩu không khớp không được gọi Service");
+            assertTrue(callOnEdt(registerButton::isEnabled));
+            assertEquals("alice", callOnEdt(usernameField::getText), "không được mất dữ liệu form khi validate lỗi");
+            assertEquals("password123", callOnEdt(() -> new String(passwordField.getPassword())));
+
+            runOnEdt(() -> {
+                passwordField.setText("abc1234");
+                confirmPasswordField.setText("abc1234");
+            });
+            runOnEdt(registerButton::doClick);
+
+            assertEquals(List.of("Mật khẩu nhập lại không khớp.", "Mật khẩu phải có ít nhất 8 ký tự."),
+                    frame.messages);
+            assertEquals(0, authService.registerCalls.get(),
+                    "mật khẩu dưới 8 ký tự không được gọi Service");
+
+            runOnEdt(() -> {
+                passwordField.setText("a".repeat(73));
+                confirmPasswordField.setText("a".repeat(73));
+            });
+            runOnEdt(registerButton::doClick);
+
+            assertEquals(3, frame.messages.size());
+            assertEquals("Mật khẩu quá dài. Vui lòng nhập mật khẩu tối đa 72 bytes.", frame.messages.get(2));
+            assertEquals(0, authService.registerCalls.get(),
+                    "mật khẩu vượt 72 byte UTF-8 không được gọi Service");
+        } finally {
+            disposeFrame();
+        }
+    }
+
+    @Test
+    void resetMismatchAndShortPasswordDoNotCallService() throws Exception {
+        frame = createFrame();
+
+        JTextField tokenField = findTextField(frame, "Mã xác minh trong email");
+        JPasswordField newPasswordField = findPasswordField(frame, 3);
+        JPasswordField confirmNewPasswordField = findPasswordField(frame, 4);
+        JButton confirmButton = findButton(frame, "Đặt lại mật khẩu");
+        runOnEdt(findButton(frame, "Quên mật khẩu?")::doClick);
+        runOnEdt(() -> {
+            tokenField.setText("123456");
+            newPasswordField.setText("newPassword123");
+            confirmNewPasswordField.setText("newPassword999");
+        });
+
+        try {
+            runOnEdt(confirmButton::doClick);
+
+            assertEquals(List.of("Mật khẩu mới nhập lại không khớp."), frame.messages);
+            assertEquals(0, authService.confirmCalls.get(),
+                    "mật khẩu mới không khớp không được gọi Service");
+            assertEquals("123456", callOnEdt(tokenField::getText), "không được mất dữ liệu form khi validate lỗi");
+            assertTrue(callOnEdt(confirmButton::isEnabled));
+
+            runOnEdt(() -> {
+                newPasswordField.setText("abc1234");
+                confirmNewPasswordField.setText("abc1234");
+            });
+            runOnEdt(confirmButton::doClick);
+
+            assertEquals(List.of("Mật khẩu mới nhập lại không khớp.", "Mật khẩu mới phải có ít nhất 8 ký tự."),
+                    frame.messages);
+            assertEquals(0, authService.confirmCalls.get(),
+                    "mật khẩu mới dưới 8 ký tự không được gọi Service");
+
+            runOnEdt(() -> {
+                newPasswordField.setText("a".repeat(73));
+                confirmNewPasswordField.setText("a".repeat(73));
+            });
+            runOnEdt(confirmButton::doClick);
+
+            assertEquals(3, frame.messages.size());
+            assertEquals("Mật khẩu mới quá dài. Vui lòng nhập mật khẩu tối đa 72 bytes.", frame.messages.get(2));
+            assertEquals(0, authService.confirmCalls.get(),
+                    "mật khẩu mới vượt 72 byte UTF-8 không được gọi Service");
+        } finally {
+            disposeFrame();
+        }
+    }
+
+    @Test
+    void requestResetWithInvalidEmailDoesNotCallService() throws Exception {
+        frame = createFrame();
+
+        JTextField emailField = findTextField(frame, "Địa chỉ email của bạn");
+        JButton sendButton = findButton(frame, "Gửi mã xác minh");
+        runOnEdt(findButton(frame, "Quên mật khẩu?")::doClick);
+        runOnEdt(() -> emailField.setText("alice-at-example.com"));
+
+        try {
+            runOnEdt(sendButton::doClick);
+
+            assertEquals(List.of("Email không hợp lệ."), frame.messages);
+            assertEquals(0, authService.requestCalls.get(), "email sai định dạng không được gọi Service");
+            assertEquals("alice-at-example.com", callOnEdt(emailField::getText));
+            assertTrue(callOnEdt(sendButton::isEnabled));
+        } finally {
             disposeFrame();
         }
     }
@@ -906,7 +1096,7 @@ class AuthFrameTest {
                 .orElseThrow(() -> new AssertionError("Không tìm thấy field: " + placeholder));
     }
 
-    /** Thứ tự duyệt component: mật khẩu đăng nhập, đăng ký, rồi mật khẩu mới. */
+    /** Thứ tự duyệt component: mật khẩu đăng nhập, đăng ký, xác nhận đăng ký, mật khẩu mới, xác nhận mật khẩu mới. */
     private static JPasswordField findPasswordField(RecordingAuthFrame target, int index) {
         List<JPasswordField> fields = collect(target.getContentPane()).stream()
                 .filter(JPasswordField.class::isInstance)

@@ -17,6 +17,8 @@ import edu.hcmus.chat.user.dao.UserDao;
 import edu.hcmus.chat.user.dao.UserDaoImplement;
 import edu.hcmus.chat.user.security.TokenUtil;
 import edu.hcmus.chat.user.session.SessionContext;
+import edu.hcmus.chat.user.validation.InputValidator;
+import edu.hcmus.chat.user.validation.PasswordPolicy;
 import edu.hcmus.chat.user.session.SessionPolicy;
 import edu.hcmus.chat.user.session.SessionValidationResult;
 import org.mindrot.jbcrypt.BCrypt;
@@ -33,7 +35,6 @@ public class AuthServiceImplement implements AuthService {
     private static final Logger LOGGER = Logger.getLogger(AuthServiceImplement.class.getName());
 
     private static final int BCRYPT_ROUNDS = 12;
-    private static final int MIN_PASSWORD_LENGTH = 8;
 
     private final UserDao userDao;
     private final SessionDao sessionDao;
@@ -67,7 +68,7 @@ public class AuthServiceImplement implements AuthService {
 
     @Override
     public boolean login(String username, String password) {
-        if (isBlank(username) || password == null || password.isEmpty()) {
+        if (InputValidator.isBlank(username) || password == null || password.isEmpty()) {
             return false;
         }
 
@@ -97,11 +98,11 @@ public class AuthServiceImplement implements AuthService {
     @Override
     public boolean register(String username, String password, String fullName, String email, String address,
                             LocalDate dateOfBirth, GenderType gender) {
-        if (isBlank(username) || password == null || password.isEmpty()
-                || isBlank(fullName) || isBlank(email)) {
-            return false;
-        }
-        if (!email.contains("@")) {
+        // Kiểm tra tại Service trước khi chạm DB/BCrypt: username đúng định
+        // dạng, mật khẩu đạt chính sách dùng chung, họ tên không rỗng, email
+        // đúng định dạng cơ bản. Mật khẩu không trim trước khi kiểm tra.
+        if (!InputValidator.isValidUsername(username) || !PasswordPolicy.isValid(password)
+                || InputValidator.isBlank(fullName) || !InputValidator.isValidEmail(email)) {
             return false;
         }
 
@@ -132,7 +133,7 @@ public class AuthServiceImplement implements AuthService {
 
     @Override
     public boolean requestPasswordReset(String email) {
-        if (isBlank(email) || !email.contains("@")) {
+        if (!InputValidator.isValidEmail(email)) {
             return false;
         }
         String normalizedEmail = email.trim();
@@ -193,7 +194,7 @@ public class AuthServiceImplement implements AuthService {
 
     @Override
     public boolean confirmPasswordReset(String token, String newPassword) {
-        if (isBlank(token) || newPassword == null || newPassword.length() < MIN_PASSWORD_LENGTH) {
+        if (InputValidator.isBlank(token) || !PasswordPolicy.isValid(newPassword)) {
             return false;
         }
 
@@ -264,8 +265,8 @@ public class AuthServiceImplement implements AuthService {
 
     @Override
     public boolean changePassword(String username, String oldPassword, String newPassword, long currentSessionId) {
-        if (isBlank(username) || oldPassword == null || oldPassword.isEmpty()
-                || newPassword == null || newPassword.length() < MIN_PASSWORD_LENGTH
+        if (InputValidator.isBlank(username) || oldPassword == null || oldPassword.isEmpty()
+                || !PasswordPolicy.isValid(newPassword)
                 || currentSessionId <= 0) {
             return false;
         }
@@ -430,9 +431,5 @@ public class AuthServiceImplement implements AuthService {
         } catch (DataAccessException ignored) {
             // Dọn dẹp là việc phụ, không được chặn yêu cầu đặt lại mật khẩu.
         }
-    }
-
-    private static boolean isBlank(String value) {
-        return value == null || value.trim().isEmpty();
     }
 }

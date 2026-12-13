@@ -4,6 +4,7 @@ import edu.hcmus.chat.common.ui.Theme;
 import edu.hcmus.chat.user.service.AuthService;
 import edu.hcmus.chat.user.service.UserServiceFactory;
 import edu.hcmus.chat.user.session.SessionContext;
+import edu.hcmus.chat.user.validation.PasswordPolicy;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -21,7 +22,6 @@ import java.util.logging.Logger;
 public class ChangePasswordDialog extends JDialog {
 
     private static final Logger LOGGER = Logger.getLogger(ChangePasswordDialog.class.getName());
-    private static final int MIN_PASSWORD_LENGTH = 8;
 
     private final AuthService authService;
 
@@ -126,7 +126,14 @@ public class ChangePasswordDialog extends JDialog {
             setStatus("Vui lòng nhập mật khẩu hiện tại.", Theme.DANGER_COLOR);
             return;
         }
-        if (newPassword.length() < MIN_PASSWORD_LENGTH) {
+        // Kiểm tra bằng chính sách dùng chung với Service: đếm tối thiểu theo
+        // Unicode code points và chặn vượt 72 byte UTF-8 của BCrypt trước khi
+        // gọi Service. Mật khẩu không trim và không bị cắt ngắn.
+        if (PasswordPolicy.exceedsMaxBcryptBytes(newPassword)) {
+            setStatus("Mật khẩu mới quá dài. Vui lòng nhập mật khẩu tối đa 72 bytes.", Theme.DANGER_COLOR);
+            return;
+        }
+        if (!PasswordPolicy.isValid(newPassword)) {
             setStatus("Mật khẩu mới phải có ít nhất 8 ký tự.", Theme.DANGER_COLOR);
             return;
         }

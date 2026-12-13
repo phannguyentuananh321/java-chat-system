@@ -6,6 +6,8 @@ import edu.hcmus.chat.user.service.AuthService;
 import edu.hcmus.chat.user.service.UserServiceFactory;
 import edu.hcmus.chat.user.session.SessionContext;
 import edu.hcmus.chat.user.ui.AsyncUi;
+import edu.hcmus.chat.user.validation.InputValidator;
+import edu.hcmus.chat.user.validation.PasswordPolicy;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -332,6 +334,11 @@ public class AuthFrame extends JFrame {
         loginButton.addActionListener(e -> {
             String username = usernameField.getText();
             String password = new String(passwordField.getPassword());
+            if (InputValidator.isBlank(username) || password.isEmpty()) {
+                showResultMessage(CARD_LOGIN, "Vui lòng nhập tên đăng nhập và mật khẩu.",
+                        "Lỗi", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
             AtomicLong createdSessionId = new AtomicLong(0);
             runAuthTask(CARD_LOGIN, loginButton, List.of(loginButton),
                     () -> {
@@ -393,7 +400,7 @@ public class AuthFrame extends JFrame {
         title.setForeground(Theme.PRIMARY_COLOR);
         panel.add(title, BorderLayout.NORTH);
 
-        JPanel form = new JPanel(new GridLayout(9, 1, 0, 8));
+        JPanel form = new JPanel(new GridLayout(10, 1, 0, 8));
         form.setOpaque(false);
 
         JTextField usernameField = new JTextField();
@@ -407,6 +414,9 @@ public class AuthFrame extends JFrame {
 
         JPasswordField passwordField = new JPasswordField();
         passwordField.putClientProperty("JTextField.placeholderText", "Mật khẩu");
+
+        JPasswordField confirmPasswordField = new JPasswordField();
+        confirmPasswordField.putClientProperty("JTextField.placeholderText", "Nhập lại mật khẩu");
 
         JTextField addressField = new JTextField();
         addressField.putClientProperty("JTextField.placeholderText", "Địa chỉ");
@@ -432,11 +442,45 @@ public class AuthFrame extends JFrame {
 
             String username = usernameField.getText();
             String password = new String(passwordField.getPassword());
+            String confirmPassword = new String(confirmPasswordField.getPassword());
             String fullName = fullNameField.getText();
             String email = emailField.getText();
             String address = addressField.getText();
             GenderType gender = (GenderType) genderCombo.getSelectedItem();
             LocalDate dateOfBirthValue = dateOfBirth;
+
+            // Validate sớm trên EDT với cùng quy tắc ở Service; mật khẩu
+            // không trim và mật khẩu xác nhận chỉ dùng để so sánh ở đây,
+            // không truyền xuống Service. Lỗi không đụng vào dữ liệu form.
+            if (!InputValidator.isValidUsername(username)) {
+                showResultMessage(CARD_REGISTER,
+                        "Tên đăng nhập không hợp lệ. Chỉ gồm chữ cái, số và dấu gạch dưới, dài từ 3 đến 30 ký tự.",
+                        "Lỗi", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+            if (!InputValidator.isValidEmail(email)) {
+                showResultMessage(CARD_REGISTER, "Email không hợp lệ.", "Lỗi", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+            if (InputValidator.isBlank(fullName)) {
+                showResultMessage(CARD_REGISTER, "Vui lòng nhập họ và tên.", "Lỗi", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+            if (PasswordPolicy.exceedsMaxBcryptBytes(password)) {
+                showResultMessage(CARD_REGISTER, "Mật khẩu quá dài. Vui lòng nhập mật khẩu tối đa 72 bytes.",
+                        "Lỗi", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+            if (!PasswordPolicy.isValid(password)) {
+                showResultMessage(CARD_REGISTER, "Mật khẩu phải có ít nhất 8 ký tự.",
+                        "Lỗi", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+            if (!password.equals(confirmPassword)) {
+                showResultMessage(CARD_REGISTER, "Mật khẩu nhập lại không khớp.",
+                        "Lỗi", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
 
             runAuthTask(CARD_REGISTER, registerButton, List.of(registerButton),
                     () -> authService.register(username, password, fullName, email, address,
@@ -470,6 +514,7 @@ public class AuthFrame extends JFrame {
         form.add(fullNameField);
         form.add(emailField);
         form.add(passwordField);
+        form.add(confirmPasswordField);
         form.add(addressField);
         form.add(genderCombo);
         form.add(dateOfBirthField);
@@ -508,7 +553,7 @@ public class AuthFrame extends JFrame {
         header.add(desc2);
         panel.add(header, BorderLayout.NORTH);
 
-        JPanel form = new JPanel(new GridLayout(6, 1, 0, 10));
+        JPanel form = new JPanel(new GridLayout(7, 1, 0, 10));
         form.setOpaque(false);
 
         JTextField emailField = new JTextField();
@@ -523,6 +568,10 @@ public class AuthFrame extends JFrame {
         newPasswordField.setFont(Theme.FONT_REGULAR);
         newPasswordField.putClientProperty("JTextField.placeholderText", "Mật khẩu mới (ít nhất 8 ký tự)");
 
+        JPasswordField confirmNewPasswordField = new JPasswordField();
+        confirmNewPasswordField.setFont(Theme.FONT_REGULAR);
+        confirmNewPasswordField.putClientProperty("JTextField.placeholderText", "Nhập lại mật khẩu mới");
+
         JButton sendButton = Theme.createPrimaryButton("Gửi mã xác minh");
         JButton confirmButton = Theme.createPrimaryButton("Đặt lại mật khẩu");
         // Hai thao tác đặt lại mật khẩu loại trừ lẫn nhau: khi một thao tác
@@ -531,6 +580,10 @@ public class AuthFrame extends JFrame {
 
         sendButton.addActionListener(e -> {
             String email = emailField.getText();
+            if (!InputValidator.isValidEmail(email)) {
+                showResultMessage(CARD_FORGOT, "Email không hợp lệ.", "Lỗi", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
             runAuthTask(CARD_FORGOT, sendButton, resetButtons,
                     () -> authService.requestPasswordReset(email),
                     ok -> {
@@ -550,6 +603,22 @@ public class AuthFrame extends JFrame {
         confirmButton.addActionListener(e -> {
             String token = tokenField.getText();
             String newPassword = new String(newPasswordField.getPassword());
+            String confirmNewPassword = new String(confirmNewPasswordField.getPassword());
+            if (PasswordPolicy.exceedsMaxBcryptBytes(newPassword)) {
+                showResultMessage(CARD_FORGOT, "Mật khẩu mới quá dài. Vui lòng nhập mật khẩu tối đa 72 bytes.",
+                        "Lỗi", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+            if (!PasswordPolicy.isValid(newPassword)) {
+                showResultMessage(CARD_FORGOT, "Mật khẩu mới phải có ít nhất 8 ký tự.",
+                        "Lỗi", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+            if (!newPassword.equals(confirmNewPassword)) {
+                showResultMessage(CARD_FORGOT, "Mật khẩu mới nhập lại không khớp.",
+                        "Lỗi", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
             runAuthTask(CARD_FORGOT, confirmButton, resetButtons,
                     () -> authService.confirmPasswordReset(token, newPassword),
                     ok -> {
@@ -560,6 +629,7 @@ public class AuthFrame extends JFrame {
                             if (!disposed) {
                                 tokenField.setText("");
                                 newPasswordField.setText("");
+                                confirmNewPasswordField.setText("");
                             }
                             // Chỉ tự điều hướng khi người dùng vẫn ở màn hình
                             // quên mật khẩu; callback muộn không kéo họ đi nơi khác.
@@ -586,6 +656,7 @@ public class AuthFrame extends JFrame {
         form.add(sendButton);
         form.add(tokenField);
         form.add(newPasswordField);
+        form.add(confirmNewPasswordField);
         form.add(confirmButton);
         form.add(btnBack);
 

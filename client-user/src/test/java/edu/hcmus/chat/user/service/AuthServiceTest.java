@@ -135,6 +135,36 @@ class AuthServiceTest {
     }
 
     @Test
+    void registerRejectsShortPassword() {
+        int usersBefore = store.usersById.size();
+
+        assertFalse(service.register("bob2", "abc1234", "Bob", "bob2@example.com",
+                "", null, GenderType.MALE));
+        assertFalse(service.register("bob2", "a".repeat(73), "Bob", "bob2@example.com",
+                "", null, GenderType.MALE),
+                "mật khẩu vượt 72 byte UTF-8 của BCrypt cũng phải bị chặn ở Service");
+
+        assertEquals(usersBefore, store.usersById.size(),
+                "mật khẩu dưới 8 ký tự phải bị chặn ở Service trước khi lưu");
+    }
+
+    @Test
+    void registerRejectsInvalidUsernameAndEmail() {
+        int usersBefore = store.usersById.size();
+
+        assertFalse(service.register("ab", OLD_PASSWORD, "Bob", "bob@example.com",
+                "", null, GenderType.MALE), "username 2 ký tự");
+        assertFalse(service.register("b o b", OLD_PASSWORD, "Bob", "bob@example.com",
+                "", null, GenderType.MALE), "username chứa dấu cách");
+        assertFalse(service.register("bob3", OLD_PASSWORD, "Bob", "bob-at-example.com",
+                "", null, GenderType.MALE), "email thiếu @");
+        assertFalse(service.register("bob4", OLD_PASSWORD, "Bob", "bob@localhost",
+                "", null, GenderType.MALE), "email thiếu domain cấp cao");
+
+        assertEquals(usersBefore, store.usersById.size());
+    }
+
+    @Test
     void twoConcurrentRegistrationsWithSameEmailCreateOnlyOneUser() throws Exception {
         ExecutorService executor = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);
@@ -269,6 +299,22 @@ class AuthServiceTest {
     }
 
     @Test
+    void confirmResetRejectsShortNewPasswordWithoutConsumingToken() {
+        assertTrue(service.requestPasswordReset("alice@example.com"));
+        String hashBefore = store.usersById.get(1).passwordHash();
+
+        assertFalse(service.confirmPasswordReset(emailSender.lastToken, "abc1234"));
+        assertFalse(service.confirmPasswordReset(emailSender.lastToken, "a".repeat(73)),
+                "mật khẩu mới vượt 72 byte UTF-8 cũng không được tiêu thụ token");
+
+        assertEquals(hashBefore, store.usersById.get(1).passwordHash());
+        assertNull(store.tokens.values().iterator().next().consumedAt,
+                "token không được tiêu thụ khi mật khẩu mới bị chính sách loại");
+        assertTrue(service.confirmPasswordReset(emailSender.lastToken, NEW_PASSWORD),
+                "token vẫn dùng lại được với mật khẩu đạt chính sách");
+    }
+
+    @Test
     void confirmResetRejectsReusedToken() {
         assertTrue(service.requestPasswordReset("alice@example.com"));
         assertTrue(service.confirmPasswordReset(emailSender.lastToken, NEW_PASSWORD));
@@ -353,6 +399,22 @@ class AuthServiceTest {
         assertFalse(service.changePassword("alice", "wrong", NEW_PASSWORD, currentSession));
 
         assertEquals(hashBefore, store.usersById.get(1).passwordHash());
+    }
+
+    @Test
+    void changePasswordRejectsShortNewPassword() {
+        long currentSession = createSession(1, START);
+        long otherSession = createSession(1, START);
+        String hashBefore = store.usersById.get(1).passwordHash();
+
+        assertFalse(service.changePassword("alice", OLD_PASSWORD, "abc1234", currentSession));
+        assertFalse(service.changePassword("alice", OLD_PASSWORD, "a".repeat(73), currentSession),
+                "mật khẩu mới vượt 72 byte UTF-8 của BCrypt cũng bị chặn ở Service");
+
+        assertEquals(hashBefore, store.usersById.get(1).passwordHash(),
+                "mật khẩu mới dưới 8 ký tự phải bị chặn ở Service");
+        assertNull(store.sessions.get(otherSession).logoutAt,
+                "phiên khác không được thu hồi khi đổi mật khẩu bị từ chối");
     }
 
     @Test
