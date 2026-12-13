@@ -4,12 +4,25 @@ import edu.hcmus.chat.common.model.GenderType;
 import edu.hcmus.chat.common.ui.Theme;
 import edu.hcmus.chat.user.service.AuthService;
 import edu.hcmus.chat.user.service.UserServiceFactory;
+import edu.hcmus.chat.user.session.SessionContext;
+import edu.hcmus.chat.user.ui.AsyncUi;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Cửa sổ Xác thực (Đăng nhập / Đăng ký / Quên mật khẩu) cho Phân hệ Người dùng.
@@ -18,6 +31,8 @@ import java.time.format.DateTimeParseException;
  */
 public class AuthFrame extends JFrame {
 
+    private static final Logger LOGGER = Logger.getLogger(AuthFrame.class.getName());
+
     public static final String CARD_LOGIN = "CARD_LOGIN";
     public static final String CARD_REGISTER = "CARD_REGISTER";
     public static final String CARD_FORGOT = "CARD_FORGOT";
@@ -25,15 +40,242 @@ public class AuthFrame extends JFrame {
     private final CardLayout cardLayout = new CardLayout();
     private final JPanel rootPanel = new JPanel(cardLayout);
 
-    private final AuthService authService = UserServiceFactory.getAuthService();
+    private final AuthService authService;
+    /** Chỉ truy cập trên EDT (handler và callback của AsyncUi đều ở EDT). */
+    private final Set<JButton> inFlightButtons = new HashSet<>();
+    /** Card đang hiển thị, chỉ cập nhật trên EDT qua {@link #showCard(String)}. */
+    private String currentCard = CARD_LOGIN;
+    /** Thông điệp sinh ra khi người dùng đã rời card gốc, chờ hiển thị khi quay lại. Chỉ dùng trên EDT. */
+    private final Map<String, PendingMessage> pendingMessages = new HashMap<>();
+    private boolean disposed;
+    private boolean loginSuccessHandled;
     private Runnable onLoginSuccessCallback;
 
+    private record PendingMessage(String message, String title, int messageType) {
+    }
+
     public AuthFrame() {
+        this(UserServiceFactory.getAuthService());
+    }
+
+    AuthFrame(AuthService authService) {
+        this.authService = Objects.requireNonNull(authService, "authService");
         initUI();
     }
 
     public void setOnLoginSuccess(Runnable callback) {
         this.onLoginSuccessCallback = callback;
+    }
+
+    /**
+     * Hiển thị thông báo cho người dùng. Tách seam này để test thay dialog
+     * thật bằng bản ghi trong bộ nhớ (dialog modal sẽ chặn EDT khi test).
+     */
+    protected void showMessage(String message, String title, int messageType) {
+        JOptionPane.showMessageDialog(this, message, title, messageType);
+    }
+
+    @Override
+    public void dispose() {
+        disposed = true;
+        super.dispose();
+    }
+
+    /**
+     * Chuyển card và ghi nhận card hiện tại. Nếu có thông điệp đang chờ cho
+     * card đích (kết quả muộn từ thao tác trước đó), hiển thị đúng một lần
+     * ngay sau khi chuyển. Không đụng Swing sau khi frame đã dispose.
+     */
+    private void showCard(String card) {
+        if (disposed) {
+            return;
+        }
+        currentCard = card;
+        cardLayout.show(rootPanel, card);
+        PendingMessage pending = pendingMessages.remove(card);
+        if (pending != null) {
+            showMessage(pending.message(), pending.title(), pending.messageType());
+        }
+    }
+
+    /**
+     * Hiển thị kết quả của một thao tác theo đúng ngữ cảnh: còn ở card gốc
+     * thì hiện ngay; đã chuyển sang card khác thì cất vào pending để hiện
+     * khi người dùng quay lại card gốc, thay vì hiện dialog của card cũ đè
+     * lên việc người dùng đang làm. Sau dispose thì không đụng giao diện.
+     */
+    private void showResultMessage(String originCard, String message, String title, int messageType) {
+        if (disposed) {
+            return;
+        }
+        if (originCard.equals(currentCard)) {
+            showMessage(message, title, messageType);
+        } else {
+            pendingMessages.put(originCard, new PendingMessage(message, title, messageType));
+        }
+    }
+
+    /**
+     * Thu hồi đúng session vừa được login tạo ra, theo sessionId đã capture
+     * ngay khi {@code login()} trả về (không đọc lại SessionContext tại thời
+     * điểm callback muộn, vì phiên hiện tại có thể đã đổi). Việc thu hồi
+     * chạy nền và chỉ gọi service; `logout(sessionId)` phía service cũng chỉ
+     * đăng xuất cục bộ nếu phiên đó vẫn là phiên hiện tại.
+     */
+    private void revokeLoginSession(long createdSessionId) {
+        try {
+            AsyncUi.runAsync(() -> authService.logout(createdSessionId),
+                    ignored -> { },
+                    error -> LOGGER.log(Level.WARNING,
+                            "Không thu hồi được phiên vừa tạo sau đăng nhập: " + createdSessionId, error));
+        } catch (RuntimeException e) {
+            LOGGER.log(Level.WARNING,
+                    "Không khởi chạy được thu hồi phiên vừa tạo: " + createdSessionId, e);
+            try {
+                authService.logout(createdSessionId);
+            } catch (RuntimeException logoutError) {
+                LOGGER.log(Level.WARNING,
+                        "Không thu hồi được phiên vừa tạo sau đăng nhập: " + createdSessionId, logoutError);
+            }
+        }
+    }
+
+    /**
+     * Hoàn tất một lần đăng nhập thành công.
+     *
+     * <p>Nếu frame còn sống: mở cửa sổ chính qua callback và dispose AuthFrame,
+     * kể cả khi người dùng đã chuyển card (ngoại lệ của stale-callback vì
+     * session đã được tạo). Nếu callback mở cửa sổ chính thất bại, thu hồi
+     * session vừa tạo theo ID, báo lỗi hệ thống chung (không phải lỗi sai mật
+     * khẩu) và giữ nguyên AuthFrame để người dùng thử lại. Nếu frame đã
+     * dispose trước callback: không đụng giao diện, chỉ thu hồi đúng session
+     * vừa tạo để tránh session mồ côi.</p>
+     */
+    private void handleLoginSuccess(long createdSessionId) {
+        if (loginSuccessHandled) {
+            return;
+        }
+        if (disposed) {
+            loginSuccessHandled = true;
+            revokeLoginSession(createdSessionId);
+            return;
+        }
+        loginSuccessHandled = true;
+        try {
+            if (onLoginSuccessCallback != null) {
+                onLoginSuccessCallback.run();
+            }
+        } catch (RuntimeException callbackError) {
+            // Mở cửa sổ chính thất bại sau khi service đã tạo session: thu hồi
+            // đúng session đó thay vì chỉ log rồi dispose AuthFrame. Đặt lại
+            // cờ xử lý để lần đăng nhập thử lại sau này vẫn mở được main.
+            loginSuccessHandled = false;
+            LOGGER.log(Level.WARNING,
+                    "Không mở được cửa sổ chính sau đăng nhập thành công; thu hồi phiên vừa tạo", callbackError);
+            revokeLoginSession(createdSessionId);
+            showResultMessage(CARD_LOGIN,
+                    "Không thể đăng nhập lúc này. Vui lòng thử lại sau.", "Lỗi", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        dispose();
+    }
+
+    /**
+     * Chạy một thao tác xác thực trên luồng nền qua {@link AsyncUi}.
+     *
+     * <p>Phải gọi trên EDT: toàn bộ dữ liệu form đã được đọc trước khi gọi,
+     * {@code work} chỉ gọi service và không đụng Swing, còn {@code onResult}
+     * chạy trên EDT trong callback nên được cập nhật giao diện. Nút submit
+     * bị khoá (và đổi nhãn thành trạng thái đang xử lý) trong suốt quá trình,
+     * submit trùng bị chặn, và nút luôn được khôi phục khi có kết quả, lỗi
+     * hệ thống, hay khởi chạy thất bại.</p>
+     *
+     * <p>Kết quả {@code false} là lỗi nghiệp vụ do handler tự hiển thị thông
+     * báo riêng; exception từ luồng nền đi qua {@code onFailure} của AsyncUi
+     * (đã bóc tới nguyên nhân gốc, có khôi phục interrupt flag) và được báo
+     * bằng {@code systemErrorMessage} chung chung — không lộ stack trace hay
+     * chi tiết nội bộ cho người dùng.</p>
+     */
+    private void runAuthTask(String originCard, JButton submitButton, List<JButton> lockedButtons,
+                             Supplier<Boolean> work, Consumer<Boolean> onResult,
+                             String systemErrorMessage) {
+        Objects.requireNonNull(originCard, "originCard");
+        Objects.requireNonNull(submitButton, "submitButton");
+        Objects.requireNonNull(lockedButtons, "lockedButtons");
+        Objects.requireNonNull(work, "work");
+        Objects.requireNonNull(onResult, "onResult");
+        Objects.requireNonNull(systemErrorMessage, "systemErrorMessage");
+
+        // Một thao tác xác thực tại một thời điểm trên toàn AuthFrame: cùng
+        // nhóm loại trừ (ví dụ cặp Gửi mã / Đặt lại mật khẩu) bị chặn im lặng
+        // vì nút đã bị khoá; thao tác thuộc nhóm khác cũng không được bắt đầu
+        // nhưng người dùng nhận được thông báo rõ ràng thay vì lặng thinh.
+        // Điều hướng card không bị ảnh hưởng bởi chính sách này.
+        if (lockedButtons.stream().anyMatch(inFlightButtons::contains)) {
+            return;
+        }
+        if (!inFlightButtons.isEmpty()) {
+            showResultMessage(originCard,
+                    "Đang xử lý yêu cầu trước đó. Vui lòng chờ hoàn thành.",
+                    "Thông báo", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
+        String originalText = submitButton.getText();
+        inFlightButtons.add(submitButton);
+        for (JButton lockedButton : lockedButtons) {
+            lockedButton.setEnabled(false);
+        }
+        submitButton.setText("Đang xử lý...");
+
+        try {
+            AsyncUi.runAsync(work,
+                    result -> {
+                        try {
+                            onResult.accept(result);
+                        } catch (RuntimeException callbackError) {
+                            // Lỗi cập nhật giao diện sau khi service đã chạy xong
+                            // được ghi log riêng, không biến thành lỗi hệ thống
+                            // hay thất bại nghiệp vụ và không lan ra EDT.
+                            LOGGER.log(Level.WARNING,
+                                    "Lỗi khi cập nhật giao diện sau thao tác xác thực", callbackError);
+                        } finally {
+                            finishAuthTask(submitButton, originalText, lockedButtons);
+                        }
+                    },
+                    error -> {
+                        LOGGER.log(Level.WARNING, "Lỗi hệ thống khi xử lý thao tác xác thực", error);
+                        try {
+                            showResultMessage(originCard, systemErrorMessage, "Lỗi", JOptionPane.ERROR_MESSAGE);
+                        } catch (RuntimeException callbackError) {
+                            LOGGER.log(Level.WARNING,
+                                    "Lỗi khi hiển thị thông báo lỗi hệ thống", callbackError);
+                        } finally {
+                            finishAuthTask(submitButton, originalText, lockedButtons);
+                        }
+                    });
+        } catch (RuntimeException e) {
+            // Khởi chạy thất bại đồng bộ (ví dụ không ở trên EDT) cũng phải
+            // khôi phục giao diện, thay vì để nút bị khoá vĩnh viễn.
+            LOGGER.log(Level.WARNING, "Không khởi chạy được thao tác xác thực", e);
+            try {
+                showResultMessage(originCard, systemErrorMessage, "Lỗi", JOptionPane.ERROR_MESSAGE);
+            } finally {
+                finishAuthTask(submitButton, originalText, lockedButtons);
+            }
+        }
+    }
+
+    private void finishAuthTask(JButton submitButton, String originalText, List<JButton> lockedButtons) {
+        inFlightButtons.remove(submitButton);
+        if (disposed) {
+            // Không truy cập Swing component sau khi frame đã đóng.
+            return;
+        }
+        submitButton.setText(originalText);
+        for (JButton lockedButton : lockedButtons) {
+            lockedButton.setEnabled(true);
+        }
     }
 
     private void initUI() {
@@ -48,7 +290,7 @@ public class AuthFrame extends JFrame {
         rootPanel.add(createForgotPanel(), CARD_FORGOT);
 
         setContentPane(rootPanel);
-        cardLayout.show(rootPanel, CARD_LOGIN);
+        showCard(CARD_LOGIN);
     }
 
     // =========================================================================
@@ -88,15 +330,30 @@ public class AuthFrame extends JFrame {
 
         JButton loginButton = Theme.createPrimaryButton("Đăng nhập");
         loginButton.addActionListener(e -> {
-            boolean success = authService.login(usernameField.getText(), new String(passwordField.getPassword()));
-            if (success) {
-                if (onLoginSuccessCallback != null) {
-                    onLoginSuccessCallback.run();
-                }
-                dispose();
-            } else {
-                JOptionPane.showMessageDialog(this, "Tên đăng nhập hoặc mật khẩu không hợp lệ!", "Lỗi", JOptionPane.ERROR_MESSAGE);
-            }
+            String username = usernameField.getText();
+            String password = new String(passwordField.getPassword());
+            AtomicLong createdSessionId = new AtomicLong(0);
+            runAuthTask(CARD_LOGIN, loginButton, List.of(loginButton),
+                    () -> {
+                        boolean success = authService.login(username, password);
+                        if (success) {
+                            // Capture ngay khi login vừa trả về, trước mọi
+                            // thay đổi SessionContext sau đó; cleanup sẽ thu
+                            // hồi theo đúng ID này chứ không dựa vào trạng thái
+                            // hiện tại khi callback muộn chạy.
+                            createdSessionId.set(SessionContext.currentSessionId());
+                        }
+                        return success;
+                    },
+                    success -> {
+                        if (!success) {
+                            showResultMessage(CARD_LOGIN,
+                                    "Tên đăng nhập hoặc mật khẩu không hợp lệ!", "Lỗi", JOptionPane.ERROR_MESSAGE);
+                            return;
+                        }
+                        handleLoginSuccess(createdSessionId.get());
+                    },
+                    "Không thể đăng nhập lúc này. Vui lòng thử lại sau.");
         });
 
         JButton btnGoForgot = new JButton("Quên mật khẩu?");
@@ -104,14 +361,14 @@ public class AuthFrame extends JFrame {
         btnGoForgot.setContentAreaFilled(false);
         btnGoForgot.setForeground(Theme.PRIMARY_COLOR);
         btnGoForgot.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        btnGoForgot.addActionListener(e -> cardLayout.show(rootPanel, CARD_FORGOT));
+        btnGoForgot.addActionListener(e -> showCard(CARD_FORGOT));
 
         JButton btnGoRegister = new JButton("Chưa có tài khoản? Đăng ký ngay");
         btnGoRegister.setBorderPainted(false);
         btnGoRegister.setContentAreaFilled(false);
         btnGoRegister.setForeground(Theme.TEXT_MUTED);
         btnGoRegister.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        btnGoRegister.addActionListener(e -> cardLayout.show(rootPanel, CARD_REGISTER));
+        btnGoRegister.addActionListener(e -> showCard(CARD_REGISTER));
 
         form.add(usernameField);
         form.add(passwordField);
@@ -167,30 +424,39 @@ public class AuthFrame extends JFrame {
                 try {
                     dateOfBirth = LocalDate.parse(dateOfBirthText);
                 } catch (DateTimeParseException ex) {
-                    JOptionPane.showMessageDialog(this,
-                            "Ngày sinh không hợp lệ. Định dạng đúng là yyyy-MM-dd.",
+                    showMessage("Ngày sinh không hợp lệ. Định dạng đúng là yyyy-MM-dd.",
                             "Lỗi", JOptionPane.ERROR_MESSAGE);
                     return;
                 }
             }
 
-            boolean ok = authService.register(
-                    usernameField.getText(),
-                    new String(passwordField.getPassword()),
-                    fullNameField.getText(),
-                    emailField.getText(),
-                    addressField.getText(),
-                    dateOfBirth,
-                    (GenderType) genderCombo.getSelectedItem()
-            );
-            if (ok) {
-                JOptionPane.showMessageDialog(this, "Đăng ký thành công! Vui lòng đăng nhập.", "Thông báo", JOptionPane.INFORMATION_MESSAGE);
-                cardLayout.show(rootPanel, CARD_LOGIN);
-            } else {
-                JOptionPane.showMessageDialog(this,
-                        "Không thể đăng ký. Tên đăng nhập hoặc email có thể đã được sử dụng.",
-                        "Lỗi", JOptionPane.ERROR_MESSAGE);
-            }
+            String username = usernameField.getText();
+            String password = new String(passwordField.getPassword());
+            String fullName = fullNameField.getText();
+            String email = emailField.getText();
+            String address = addressField.getText();
+            GenderType gender = (GenderType) genderCombo.getSelectedItem();
+            LocalDate dateOfBirthValue = dateOfBirth;
+
+            runAuthTask(CARD_REGISTER, registerButton, List.of(registerButton),
+                    () -> authService.register(username, password, fullName, email, address,
+                            dateOfBirthValue, gender),
+                    ok -> {
+                        if (ok) {
+                            showResultMessage(CARD_REGISTER,
+                                    "Đăng ký thành công! Vui lòng đăng nhập.", "Thông báo", JOptionPane.INFORMATION_MESSAGE);
+                            // Chỉ tự điều hướng khi người dùng vẫn ở card Đăng ký;
+                            // callback muộn không được kéo họ khỏi card hiện tại.
+                            if (!disposed && CARD_REGISTER.equals(currentCard)) {
+                                showCard(CARD_LOGIN);
+                            }
+                        } else {
+                            showResultMessage(CARD_REGISTER,
+                                    "Không thể đăng ký. Tên đăng nhập hoặc email có thể đã được sử dụng.",
+                                    "Lỗi", JOptionPane.ERROR_MESSAGE);
+                        }
+                    },
+                    "Không thể đăng ký lúc này. Vui lòng thử lại sau.");
         });
 
         JButton btnBackLogin = new JButton("Đã có tài khoản? Quay lại Đăng nhập");
@@ -198,7 +464,7 @@ public class AuthFrame extends JFrame {
         btnBackLogin.setContentAreaFilled(false);
         btnBackLogin.setForeground(Theme.PRIMARY_COLOR);
         btnBackLogin.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        btnBackLogin.addActionListener(e -> cardLayout.show(rootPanel, CARD_LOGIN));
+        btnBackLogin.addActionListener(e -> showCard(CARD_LOGIN));
 
         form.add(usernameField);
         form.add(fullNameField);
@@ -249,20 +515,6 @@ public class AuthFrame extends JFrame {
         emailField.setFont(Theme.FONT_REGULAR);
         emailField.putClientProperty("JTextField.placeholderText", "Địa chỉ email của bạn");
 
-        JButton sendButton = Theme.createPrimaryButton("Gửi mã xác minh");
-        sendButton.addActionListener(e -> {
-            boolean ok = authService.requestPasswordReset(emailField.getText());
-            if (ok) {
-                JOptionPane.showMessageDialog(this,
-                        "Nếu email đã đăng ký, mã xác minh đã được gửi.\nVui lòng kiểm tra hộp thư (hoặc outbox của hệ thống).",
-                        "Thông báo", JOptionPane.INFORMATION_MESSAGE);
-            } else {
-                JOptionPane.showMessageDialog(this,
-                        "Chưa gửi được mã. Vui lòng thử lại sau.",
-                        "Lỗi", JOptionPane.ERROR_MESSAGE);
-            }
-        });
-
         JTextField tokenField = new JTextField();
         tokenField.setFont(Theme.FONT_REGULAR);
         tokenField.putClientProperty("JTextField.placeholderText", "Mã xác minh trong email");
@@ -271,22 +523,56 @@ public class AuthFrame extends JFrame {
         newPasswordField.setFont(Theme.FONT_REGULAR);
         newPasswordField.putClientProperty("JTextField.placeholderText", "Mật khẩu mới (ít nhất 8 ký tự)");
 
+        JButton sendButton = Theme.createPrimaryButton("Gửi mã xác minh");
         JButton confirmButton = Theme.createPrimaryButton("Đặt lại mật khẩu");
+        // Hai thao tác đặt lại mật khẩu loại trừ lẫn nhau: khi một thao tác
+        // đang chạy, nút còn lại trong quy trình này cũng bị khoá.
+        List<JButton> resetButtons = List.of(sendButton, confirmButton);
+
+        sendButton.addActionListener(e -> {
+            String email = emailField.getText();
+            runAuthTask(CARD_FORGOT, sendButton, resetButtons,
+                    () -> authService.requestPasswordReset(email),
+                    ok -> {
+                        if (ok) {
+                            showResultMessage(CARD_FORGOT,
+                                    "Nếu email đã đăng ký, mã xác minh đã được gửi.\nVui lòng kiểm tra hộp thư (hoặc outbox của hệ thống).",
+                                    "Thông báo", JOptionPane.INFORMATION_MESSAGE);
+                        } else {
+                            showResultMessage(CARD_FORGOT,
+                                    "Chưa gửi được mã. Vui lòng thử lại sau.",
+                                    "Lỗi", JOptionPane.ERROR_MESSAGE);
+                        }
+                    },
+                    "Không gửi được mã xác minh lúc này. Vui lòng thử lại sau.");
+        });
+
         confirmButton.addActionListener(e -> {
-            boolean ok = authService.confirmPasswordReset(
-                    tokenField.getText(), new String(newPasswordField.getPassword()));
-            if (ok) {
-                JOptionPane.showMessageDialog(this,
-                        "Đặt lại mật khẩu thành công. Vui lòng đăng nhập lại.",
-                        "Thành công", JOptionPane.INFORMATION_MESSAGE);
-                tokenField.setText("");
-                newPasswordField.setText("");
-                cardLayout.show(rootPanel, CARD_LOGIN);
-            } else {
-                JOptionPane.showMessageDialog(this,
-                        "Mã không hợp lệ, đã hết hạn hoặc mật khẩu mới quá ngắn.",
-                        "Lỗi", JOptionPane.ERROR_MESSAGE);
-            }
+            String token = tokenField.getText();
+            String newPassword = new String(newPasswordField.getPassword());
+            runAuthTask(CARD_FORGOT, confirmButton, resetButtons,
+                    () -> authService.confirmPasswordReset(token, newPassword),
+                    ok -> {
+                        if (ok) {
+                            showResultMessage(CARD_FORGOT,
+                                    "Đặt lại mật khẩu thành công. Vui lòng đăng nhập lại.",
+                                    "Thành công", JOptionPane.INFORMATION_MESSAGE);
+                            if (!disposed) {
+                                tokenField.setText("");
+                                newPasswordField.setText("");
+                            }
+                            // Chỉ tự điều hướng khi người dùng vẫn ở màn hình
+                            // quên mật khẩu; callback muộn không kéo họ đi nơi khác.
+                            if (!disposed && CARD_FORGOT.equals(currentCard)) {
+                                showCard(CARD_LOGIN);
+                            }
+                        } else {
+                            showResultMessage(CARD_FORGOT,
+                                    "Mã không hợp lệ, đã hết hạn hoặc mật khẩu mới quá ngắn.",
+                                    "Lỗi", JOptionPane.ERROR_MESSAGE);
+                        }
+                    },
+                    "Không thể đặt lại mật khẩu lúc này. Vui lòng thử lại sau.");
         });
 
         JButton btnBack = new JButton("Quay lại màn hình Đăng nhập");
@@ -294,7 +580,7 @@ public class AuthFrame extends JFrame {
         btnBack.setContentAreaFilled(false);
         btnBack.setForeground(Theme.PRIMARY_COLOR);
         btnBack.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        btnBack.addActionListener(e -> cardLayout.show(rootPanel, CARD_LOGIN));
+        btnBack.addActionListener(e -> showCard(CARD_LOGIN));
 
         form.add(emailField);
         form.add(sendButton);
