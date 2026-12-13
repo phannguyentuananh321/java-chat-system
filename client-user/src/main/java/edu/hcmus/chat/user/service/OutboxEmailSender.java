@@ -11,10 +11,11 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Ghi token vào outbox cục bộ thay vì gửi email thật.
+ * Ghi mật khẩu tạm thời vào outbox cục bộ thay vì gửi email thật.
  *
- * <p>Không in token ra log. Thư mục outbox nằm dưới thư mục người dùng và
- * được đặt quyền chỉ chủ sở hữu đọc/ghi khi hệ thống tệp hỗ trợ POSIX.</p>
+ * <p>Chỉ dùng ở môi trường development khi chưa cấu hình SMTP. Không in
+ * mật khẩu ra log. Thư mục outbox nằm dưới thư mục người dùng và được đặt
+ * quyền chỉ chủ sở hữu đọc/ghi khi hệ thống tệp hỗ trợ POSIX.</p>
  */
 public class OutboxEmailSender implements EmailSender {
 
@@ -35,14 +36,14 @@ public class OutboxEmailSender implements EmailSender {
     }
 
     @Override
-    public void sendResetToken(String email, String token) throws IOException {
+    public void sendTemporaryPassword(String email, String temporaryPassword) throws IOException {
         Files.createDirectories(outboxDirectory);
         restrictDirectoryPermissions(outboxDirectory);
 
         Path file = outboxDirectory.resolve(
                 "reset-" + System.currentTimeMillis() + "-" + UUID.randomUUID() + ".txt");
         String content = "To: " + email + System.lineSeparator()
-                + "Token: " + token + System.lineSeparator();
+                + "Mật khẩu tạm thời: " + temporaryPassword + System.lineSeparator();
         try {
             Files.writeString(file, content, StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);

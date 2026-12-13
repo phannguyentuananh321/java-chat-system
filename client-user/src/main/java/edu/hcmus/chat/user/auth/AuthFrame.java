@@ -540,11 +540,11 @@ public class AuthFrame extends JFrame {
         title.setFont(Theme.FONT_TITLE);
         title.setForeground(Theme.PRIMARY_COLOR);
 
-        JLabel desc1 = new JLabel("Nhập email đã đăng ký để nhận mã xác minh.", SwingConstants.CENTER);
+        JLabel desc1 = new JLabel("Nhập email đã đăng ký để nhận mật khẩu mới.", SwingConstants.CENTER);
         desc1.setFont(Theme.FONT_REGULAR);
         desc1.setForeground(Theme.TEXT_MUTED);
 
-        JLabel desc2 = new JLabel("Mã có hiệu lực 15 phút và chỉ dùng được một lần.", SwingConstants.CENTER);
+        JLabel desc2 = new JLabel("Mật khẩu tạm thời mới sẽ được tạo ngẫu nhiên và gửi tới email của bạn.", SwingConstants.CENTER);
         desc2.setFont(Theme.FONT_SMALL);
         desc2.setForeground(Theme.TEXT_MUTED);
 
@@ -553,30 +553,14 @@ public class AuthFrame extends JFrame {
         header.add(desc2);
         panel.add(header, BorderLayout.NORTH);
 
-        JPanel form = new JPanel(new GridLayout(7, 1, 0, 10));
+        JPanel form = new JPanel(new GridLayout(3, 1, 0, 10));
         form.setOpaque(false);
 
         JTextField emailField = new JTextField();
         emailField.setFont(Theme.FONT_REGULAR);
         emailField.putClientProperty("JTextField.placeholderText", "Địa chỉ email của bạn");
 
-        JTextField tokenField = new JTextField();
-        tokenField.setFont(Theme.FONT_REGULAR);
-        tokenField.putClientProperty("JTextField.placeholderText", "Mã xác minh trong email");
-
-        JPasswordField newPasswordField = new JPasswordField();
-        newPasswordField.setFont(Theme.FONT_REGULAR);
-        newPasswordField.putClientProperty("JTextField.placeholderText", "Mật khẩu mới (ít nhất 8 ký tự)");
-
-        JPasswordField confirmNewPasswordField = new JPasswordField();
-        confirmNewPasswordField.setFont(Theme.FONT_REGULAR);
-        confirmNewPasswordField.putClientProperty("JTextField.placeholderText", "Nhập lại mật khẩu mới");
-
-        JButton sendButton = Theme.createPrimaryButton("Gửi mã xác minh");
-        JButton confirmButton = Theme.createPrimaryButton("Đặt lại mật khẩu");
-        // Hai thao tác đặt lại mật khẩu loại trừ lẫn nhau: khi một thao tác
-        // đang chạy, nút còn lại trong quy trình này cũng bị khoá.
-        List<JButton> resetButtons = List.of(sendButton, confirmButton);
+        JButton sendButton = Theme.createPrimaryButton("Gửi mật khẩu mới qua email");
 
         sendButton.addActionListener(e -> {
             String email = emailField.getText();
@@ -584,65 +568,20 @@ public class AuthFrame extends JFrame {
                 showResultMessage(CARD_FORGOT, "Email không hợp lệ.", "Lỗi", JOptionPane.ERROR_MESSAGE);
                 return;
             }
-            runAuthTask(CARD_FORGOT, sendButton, resetButtons,
+            runAuthTask(CARD_FORGOT, sendButton, List.of(sendButton),
                     () -> authService.requestPasswordReset(email),
                     ok -> {
                         if (ok) {
                             showResultMessage(CARD_FORGOT,
-                                    "Nếu email đã đăng ký, mã xác minh đã được gửi.\nVui lòng kiểm tra hộp thư (hoặc outbox của hệ thống).",
+                                    "Nếu email đã đăng ký, mật khẩu tạm thời mới đã được gửi tới email của bạn.\nVui lòng đăng nhập bằng mật khẩu mới đó.",
                                     "Thông báo", JOptionPane.INFORMATION_MESSAGE);
                         } else {
                             showResultMessage(CARD_FORGOT,
-                                    "Chưa gửi được mã. Vui lòng thử lại sau.",
+                                    "Chưa gửi được mật khẩu mới. Vui lòng thử lại sau.",
                                     "Lỗi", JOptionPane.ERROR_MESSAGE);
                         }
                     },
-                    "Không gửi được mã xác minh lúc này. Vui lòng thử lại sau.");
-        });
-
-        confirmButton.addActionListener(e -> {
-            String token = tokenField.getText();
-            String newPassword = new String(newPasswordField.getPassword());
-            String confirmNewPassword = new String(confirmNewPasswordField.getPassword());
-            if (PasswordPolicy.exceedsMaxBcryptBytes(newPassword)) {
-                showResultMessage(CARD_FORGOT, "Mật khẩu mới quá dài. Vui lòng nhập mật khẩu tối đa 72 bytes.",
-                        "Lỗi", JOptionPane.ERROR_MESSAGE);
-                return;
-            }
-            if (!PasswordPolicy.isValid(newPassword)) {
-                showResultMessage(CARD_FORGOT, "Mật khẩu mới phải có ít nhất 8 ký tự.",
-                        "Lỗi", JOptionPane.ERROR_MESSAGE);
-                return;
-            }
-            if (!newPassword.equals(confirmNewPassword)) {
-                showResultMessage(CARD_FORGOT, "Mật khẩu mới nhập lại không khớp.",
-                        "Lỗi", JOptionPane.ERROR_MESSAGE);
-                return;
-            }
-            runAuthTask(CARD_FORGOT, confirmButton, resetButtons,
-                    () -> authService.confirmPasswordReset(token, newPassword),
-                    ok -> {
-                        if (ok) {
-                            showResultMessage(CARD_FORGOT,
-                                    "Đặt lại mật khẩu thành công. Vui lòng đăng nhập lại.",
-                                    "Thành công", JOptionPane.INFORMATION_MESSAGE);
-                            if (!disposed) {
-                                tokenField.setText("");
-                                newPasswordField.setText("");
-                                confirmNewPasswordField.setText("");
-                            }
-                            // Chỉ tự điều hướng khi người dùng vẫn ở màn hình
-                            // quên mật khẩu; callback muộn không kéo họ đi nơi khác.
-                            if (!disposed && CARD_FORGOT.equals(currentCard)) {
-                                showCard(CARD_LOGIN);
-                            }
-                        } else {
-                            showResultMessage(CARD_FORGOT,
-                                    "Mã không hợp lệ, đã hết hạn hoặc mật khẩu mới quá ngắn.",
-                                    "Lỗi", JOptionPane.ERROR_MESSAGE);
-                        }
-                    },
-                    "Không thể đặt lại mật khẩu lúc này. Vui lòng thử lại sau.");
+                    "Không gửi được mật khẩu mới lúc này. Vui lòng thử lại sau.");
         });
 
         JButton btnBack = new JButton("Quay lại màn hình Đăng nhập");
@@ -654,10 +593,6 @@ public class AuthFrame extends JFrame {
 
         form.add(emailField);
         form.add(sendButton);
-        form.add(tokenField);
-        form.add(newPasswordField);
-        form.add(confirmNewPasswordField);
-        form.add(confirmButton);
         form.add(btnBack);
 
         panel.add(form, BorderLayout.CENTER);

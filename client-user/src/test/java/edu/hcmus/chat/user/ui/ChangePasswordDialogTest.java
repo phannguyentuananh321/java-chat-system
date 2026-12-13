@@ -157,11 +157,6 @@ class ChangePasswordDialogTest {
         }
 
         @Override
-        public boolean confirmPasswordReset(String token, String newPassword) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
         public boolean changePassword(String username, String oldPassword, String newPassword,
                                       long currentSessionId) {
             throw new UnsupportedOperationException();

@@ -1,15 +1,17 @@
 package edu.hcmus.chat.user.service;
 
 /**
- * Gửi token đặt lại mật khẩu cho người dùng.
+ * Gửi mật khẩu tạm thời ngẫu nhiên cho người dùng qua email đã đăng ký.
  *
- * <p>Phase 1 chưa gửi email thật; {@link OutboxEmailSender} ghi token ra
- * outbox cục bộ. Khi đội chốt thư viện SMTP, chỉ cần thay lớp này.</p>
+ * <p>Khi mọi việc suôn sẻ, {@code SmtpEmailSender} gửi email thật trong
+ * production; ở development chưa cấu hình SMTP, {@link OutboxEmailSender}
+ * ghi mật khẩu tạm ra outbox cục bộ để kiểm thử mà không cần máy chủ thư.</p>
  */
 public interface EmailSender {
 
     /**
-     * @throws Exception khi không gửi được. Token tương ứng phải bị vô hiệu hoá.
+     * @throws Exception khi không gửi được. Yêu cầu đặt lại mật khẩu tương
+     *         ứng phải bị vô hiệu hoá để mật khẩu cũ vẫn dùng được.
      */
-    void sendResetToken(String email, String token) throws Exception;
+    void sendTemporaryPassword(String email, String temporaryPassword) throws Exception;
 }

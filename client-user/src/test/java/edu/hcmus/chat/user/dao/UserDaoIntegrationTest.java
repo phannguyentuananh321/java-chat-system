@@ -32,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class UserDaoIntegrationTest {
 
     private final UserDao userDao = new UserDaoImplement();
-    private final PasswordResetTokenDao tokenDao = new PasswordResetTokenDaoImplement();
+    private final PasswordResetRequestDao resetRequestDao = new PasswordResetRequestDaoImplement();
     private final TransactionManager transactionManager = new JdbcTransactionManager();
 
     private String username;
@@ -61,7 +61,7 @@ class UserDaoIntegrationTest {
         }
         try (Connection connection = DatabaseConnection.getConnection()) {
             try (PreparedStatement statement = connection.prepareStatement(
-                    "DELETE FROM password_reset_tokens WHERE user_id = ?")) {
+                    "DELETE FROM password_reset_requests WHERE user_id = ?")) {
                 statement.setInt(1, userId);
                 statement.executeUpdate();
             }
@@ -182,24 +182,24 @@ class UserDaoIntegrationTest {
     }
 
     @Test
-    void resetTokenCanOnlyBeConsumedOnce() {
+    void pendingResetRequestCanOnlyBeConsumedOnce() {
         Instant now = Instant.now();
-        String hash = UUID.randomUUID().toString().replace("-", "")
+        String pendingHash = UUID.randomUUID().toString().replace("-", "")
                 + UUID.randomUUID().toString().replace("-", "");
 
-        transactionManager.inTransaction(connection -> {
-            tokenDao.insertToken(connection, userId, hash, now, now.plusSeconds(900));
-            return null;
-        });
+        long requestId = transactionManager.inTransaction(connection ->
+                resetRequestDao.insertPending(connection, userId, pendingHash, now, now.plusSeconds(900)));
 
         int requestCount = transactionManager.inTransaction(connection ->
-                tokenDao.countRequestsSince(connection, userId, now.minusSeconds(60)));
+                resetRequestDao.countRequestsSince(connection, userId, now.minusSeconds(60)));
         assertEquals(1, requestCount);
 
         boolean firstConsume = transactionManager.inTransaction(connection ->
-                tokenDao.consume(connection, tokenDao.findForUpdate(connection, hash).orElseThrow().tokenId(), now));
+                resetRequestDao.consume(connection,
+                        resetRequestDao.findPendingForUpdate(connection, requestId).orElseThrow().requestId(), now));
         boolean secondConsume = transactionManager.inTransaction(connection ->
-                tokenDao.consume(connection, tokenDao.findForUpdate(connection, hash).orElseThrow().tokenId(), now));
+                resetRequestDao.consume(connection,
+                        resetRequestDao.findPendingForUpdate(connection, requestId).orElseThrow().requestId(), now));
         assertTrue(firstConsume);
         assertFalse(secondConsume);
     }

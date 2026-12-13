@@ -21,8 +21,8 @@ public final class SessionPolicy {
     /** Khoảng giữa hai lần cập nhật last_seen_at. */
     public static final Duration HEARTBEAT_INTERVAL = Duration.ofSeconds(60);
 
-    /** Token đặt lại mật khẩu sống 15 phút. */
-    public static final Duration RESET_TOKEN_TTL = Duration.ofMinutes(15);
+    /** Yêu cầu đặt lại mật khẩu (mật khẩu tạm đang chờ kích hoạt) sống 15 phút. */
+    public static final Duration RESET_PENDING_TTL = Duration.ofMinutes(15);
 
     /** Hai yêu cầu đặt lại mật khẩu cách nhau ít nhất 60 giây. */
     public static final Duration RESET_REQUEST_COOLDOWN = Duration.ofSeconds(60);
@@ -31,13 +31,10 @@ public final class SessionPolicy {
     public static final Duration RESET_REQUEST_WINDOW = Duration.ofHours(1);
     public static final int RESET_MAX_REQUESTS_PER_WINDOW = 5;
 
-    /** Một token chỉ được thử tối đa 5 lần. */
-    public static final int RESET_MAX_ATTEMPTS = 5;
-
     /**
      * Lịch sử yêu cầu được giữ lâu hơn cửa sổ 1 giờ rất nhiều, để bộ đếm
-     * rate limit luôn đọc đủ dữ liệu. Token hết hạn sau 15 phút nhưng dòng
-     * lịch sử vẫn còn tới 24 giờ.
+     * rate limit luôn đọc đủ dữ liệu. Yêu cầu hết hạn kích hoạt sau 15 phút
+     * nhưng dòng lịch sử vẫn còn tới 24 giờ.
      */
     public static final Duration RESET_HISTORY_RETENTION = Duration.ofHours(24);
 

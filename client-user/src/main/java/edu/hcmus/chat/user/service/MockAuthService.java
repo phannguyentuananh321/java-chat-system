@@ -27,11 +27,6 @@ public class MockAuthService implements AuthService {
     }
 
     @Override
-    public boolean confirmPasswordReset(String token, String newPassword) {
-        return token != null && !token.isBlank() && newPassword != null && !newPassword.isEmpty();
-    }
-
-    @Override
     public boolean changePassword(String username, String oldPassword, String newPassword) {
         return true;
     }

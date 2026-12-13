@@ -15,18 +15,17 @@ public interface AuthService {
     boolean register(String username, String password, String fullName, String email, String address, LocalDate dateOfBirth, GenderType gender);
 
     /**
-     * Tạo token đặt lại mật khẩu và gửi cho email. Không đổi mật khẩu.
+     * Khởi tạo lại mật khẩu: sinh mật khẩu tạm thời ngẫu nhiên, lưu hash đang
+     * chờ kích hoạt rồi gửi chính mật khẩu đó tới email đã đăng ký; chỉ khi
+     * SMTP chấp nhận gửi thành công, mật khẩu mới mới được kích hoạt (và các
+     * phiên cũ bị đóng). Không có bước người dùng tự đặt mật khẩu mới.
      *
-     * @return true nếu email hợp lệ và token đã được gửi; false nếu bị rate limit
-     * hoặc không gửi được (khi đó token vừa tạo bị vô hiệu hoá).
+     * @return true nếu email hợp lệ và mật khẩu tạm đã được gửi (hoặc email
+     * không thuộc tài khoản ACTIVE nào — không tiết lộ tồn tại tài khoản);
+     * false nếu bị rate limit, gửi thất bại (khi đó yêu cầu chờ bị vô hiệu
+     * hoá, mật khẩu cũ giữ nguyên) hoặc kích hoạt thất bại sau khi gửi.
      */
     boolean requestPasswordReset(String email);
-
-    /**
-     * Xác minh token rồi đổi mật khẩu. Tiêu thụ token, đóng toàn bộ phiên và
-     * cập nhật mật khẩu nằm trong cùng một transaction.
-     */
-    boolean confirmPasswordReset(String token, String newPassword);
 
     boolean changePassword(String username, String oldPassword, String newPassword);
 

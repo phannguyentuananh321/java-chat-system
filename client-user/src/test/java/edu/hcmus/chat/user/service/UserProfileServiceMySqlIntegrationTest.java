@@ -62,7 +62,7 @@ class UserProfileServiceMySqlIntegrationTest {
             return;
         }
         try (Connection connection = DatabaseConnection.getConnection()) {
-            delete(connection, "DELETE FROM password_reset_tokens WHERE user_id = ?");
+            delete(connection, "DELETE FROM password_reset_requests WHERE user_id = ?");
             delete(connection, "DELETE FROM user_sessions WHERE user_id = ?");
             delete(connection, "DELETE FROM users WHERE user_id = ?");
         } catch (SQLException e) {

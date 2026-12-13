@@ -8,14 +8,14 @@ import edu.hcmus.chat.common.model.UserSession;
 import edu.hcmus.chat.user.dao.DataAccessException;
 import edu.hcmus.chat.user.dao.DuplicateKeyException;
 import edu.hcmus.chat.user.dao.JdbcTransactionManager;
-import edu.hcmus.chat.user.dao.PasswordResetTokenDao;
-import edu.hcmus.chat.user.dao.PasswordResetTokenDaoImplement;
+import edu.hcmus.chat.user.dao.PasswordResetRequestDao;
+import edu.hcmus.chat.user.dao.PasswordResetRequestDaoImplement;
 import edu.hcmus.chat.user.dao.SessionDao;
 import edu.hcmus.chat.user.dao.SessionDaoImplement;
 import edu.hcmus.chat.user.dao.TransactionManager;
 import edu.hcmus.chat.user.dao.UserDao;
 import edu.hcmus.chat.user.dao.UserDaoImplement;
-import edu.hcmus.chat.user.security.TokenUtil;
+import edu.hcmus.chat.user.security.RandomPasswordGenerator;
 import edu.hcmus.chat.user.session.SessionContext;
 import edu.hcmus.chat.user.validation.InputValidator;
 import edu.hcmus.chat.user.validation.PasswordPolicy;
@@ -35,10 +35,11 @@ public class AuthServiceImplement implements AuthService {
     private static final Logger LOGGER = Logger.getLogger(AuthServiceImplement.class.getName());
 
     private static final int BCRYPT_ROUNDS = 12;
+    private static final RandomPasswordGenerator PASSWORD_GENERATOR = new RandomPasswordGenerator();
 
     private final UserDao userDao;
     private final SessionDao sessionDao;
-    private final PasswordResetTokenDao resetTokenDao;
+    private final PasswordResetRequestDao resetRequestDao;
     private final TransactionManager transactionManager;
     private final EmailSender emailSender;
     private final Clock clock;
@@ -46,21 +47,21 @@ public class AuthServiceImplement implements AuthService {
     public AuthServiceImplement() {
         this(new UserDaoImplement(),
                 new SessionDaoImplement(),
-                new PasswordResetTokenDaoImplement(),
+                new PasswordResetRequestDaoImplement(),
                 new JdbcTransactionManager(),
-                new OutboxEmailSender(),
+                EmailSenderFactory.createFromEnvironment(),
                 Clock.systemUTC());
     }
 
     public AuthServiceImplement(UserDao userDao,
                                 SessionDao sessionDao,
-                                PasswordResetTokenDao resetTokenDao,
+                                PasswordResetRequestDao resetRequestDao,
                                 TransactionManager transactionManager,
                                 EmailSender emailSender,
                                 Clock clock) {
         this.userDao = userDao;
         this.sessionDao = sessionDao;
-        this.resetTokenDao = resetTokenDao;
+        this.resetRequestDao = resetRequestDao;
         this.transactionManager = transactionManager;
         this.emailSender = emailSender;
         this.clock = clock;
@@ -153,94 +154,83 @@ public class AuthServiceImplement implements AuthService {
             Instant now = clock.instant();
             bestEffortCleanupHistory(now);
 
-            String rawToken = TokenUtil.newToken();
-            String tokenHash = TokenUtil.sha256Hex(rawToken);
+            String temporaryPassword = PASSWORD_GENERATOR.generate();
+            String pendingPasswordHash = BCrypt.hashpw(temporaryPassword, BCrypt.gensalt(BCRYPT_ROUNDS));
 
-            boolean created = transactionManager.inTransaction(connection -> {
-                // Khoá dòng người dùng để hai yêu cầu đồng thời không cùng lọt rate limit.
+            // Transaction 1 (commit trước khi gửi mail, không giữ lock lúc chờ
+            // SMTP): kiểm tra rate limit dưới khoá dòng user, vô hiệu hoá các
+            // yêu cầu chờ cũ và lưu hash của mật khẩu tạm đang chờ kích hoạt.
+            // Mật khẩu cũ vẫn hiệu lực cho tới khi kích hoạt ở transaction 2.
+            Long pendingRequestId = transactionManager.inTransaction(connection -> {
                 userDao.findByIdForUpdate(connection, user.userId())
                         .orElseThrow(() -> new DataAccessException("Người dùng không còn tồn tại"));
 
-                int inCooldown = resetTokenDao.countRequestsSince(
+                int inCooldown = resetRequestDao.countRequestsSince(
                         connection, user.userId(), now.minus(SessionPolicy.RESET_REQUEST_COOLDOWN));
-                int inWindow = resetTokenDao.countRequestsSince(
+                int inWindow = resetRequestDao.countRequestsSince(
                         connection, user.userId(), now.minus(SessionPolicy.RESET_REQUEST_WINDOW));
 
                 if (inCooldown > 0 || inWindow >= SessionPolicy.RESET_MAX_REQUESTS_PER_WINDOW) {
-                    return false;
+                    return null;
                 }
 
-                resetTokenDao.insertToken(connection, user.userId(), tokenHash, now,
-                        now.plus(SessionPolicy.RESET_TOKEN_TTL));
-                return true;
+                resetRequestDao.invalidateRemaining(connection, user.userId(), -1L, now);
+                return resetRequestDao.insertPending(connection, user.userId(), pendingPasswordHash, now,
+                        now.plus(SessionPolicy.RESET_PENDING_TTL));
             });
 
-            if (!created) {
+            if (pendingRequestId == null) {
                 return false;
             }
 
             try {
-                emailSender.sendResetToken(user.email(), rawToken);
-                return true;
+                emailSender.sendTemporaryPassword(user.email(), temporaryPassword);
             } catch (Exception deliveryError) {
-                // Không để token sống tiếp khi email không gửi được.
-                resetTokenDao.invalidateByTokenHash(tokenHash, clock.instant());
+                // SMTP lỗi hoặc timeout (kể cả khi mail có thể đã lọt được
+                // tới máy chủ): coi như chưa gửi được, vô hiệu hoá yêu cầu
+                // chờ và giữ nguyên mật khẩu cũ. Tuyệt đối không báo thành
+                // công khi chưa có bằng chứng SMTP chấp nhận thư.
+                try {
+                    resetRequestDao.invalidateById(pendingRequestId, clock.instant());
+                } catch (DataAccessException invalidateError) {
+                    LOGGER.log(Level.WARNING,
+                            "Không vô hiệu hoá được yêu cầu đặt lại mật khẩu sau lỗi gửi mail", invalidateError);
+                }
                 return false;
             }
-        } catch (DataAccessException e) {
-            return false;
-        }
-    }
 
-    @Override
-    public boolean confirmPasswordReset(String token, String newPassword) {
-        if (InputValidator.isBlank(token) || !PasswordPolicy.isValid(newPassword)) {
-            return false;
-        }
-
-        String tokenHash = TokenUtil.sha256Hex(token.trim());
-        String newPasswordHash = BCrypt.hashpw(newPassword, BCrypt.gensalt(BCRYPT_ROUNDS));
-        Instant now = clock.instant();
-
-        try {
-            return transactionManager.inTransaction(connection -> {
-                Optional<PasswordResetTokenDao.ResetToken> maybeToken =
-                        resetTokenDao.findForUpdate(connection, tokenHash);
-                if (maybeToken.isEmpty()) {
+            // Transaction 2: chỉ kích hoạt khi yêu cầu chờ còn hiệu lực và
+            // chưa bị thay thế/vô hiệu hoá; đổi mật khẩu, đóng mọi phiên và
+            // tiêu thụ yêu cầu nằm trong cùng một transaction.
+            Instant activationTime = clock.instant();
+            boolean activated = transactionManager.inTransaction(connection -> {
+                Optional<PasswordResetRequestDao.PendingReset> maybePending =
+                        resetRequestDao.findPendingForUpdate(connection, pendingRequestId);
+                if (maybePending.isEmpty()) {
                     return false;
                 }
-
-                PasswordResetTokenDao.ResetToken resetToken = maybeToken.get();
-                if (resetToken.isConsumed()) {
-                    return false;
-                }
-                if (resetToken.attempts() >= SessionPolicy.RESET_MAX_ATTEMPTS) {
-                    return false;
-                }
-                if (!resetToken.expiresAt().isAfter(now)) {
-                    resetTokenDao.incrementAttempts(connection, resetToken.tokenId());
-                    return false;
-                }
-
-                // Tiêu thụ token, đổi mật khẩu và đóng phiên nằm trong cùng transaction.
-                // Bất kỳ bước nào lỗi sẽ rollback, nên token không bị mất và phiên
-                // không bị đóng khi mật khẩu chưa thực sự đổi.
-                if (!resetTokenDao.consume(connection, resetToken.tokenId(), now)) {
+                PasswordResetRequestDao.PendingReset pending = maybePending.get();
+                if (pending.isConsumed() || !pending.expiresAt().isAfter(activationTime)) {
                     return false;
                 }
 
                 int updated = userDao.updatePasswordByUserId(
-                        connection, resetToken.userId(), newPasswordHash, false);
+                        connection, pending.userId(), pending.pendingPasswordHash(), false);
                 if (updated != 1) {
                     throw new DataAccessException("Không cập nhật được mật khẩu, huỷ transaction");
                 }
 
-                sessionDao.closeAllSessions(connection, resetToken.userId(), now);
-                resetTokenDao.invalidateRemaining(connection, resetToken.userId(), resetToken.tokenId(), now);
+                sessionDao.closeAllSessions(connection, pending.userId(), activationTime);
+                if (!resetRequestDao.consume(connection, pending.requestId(), activationTime)) {
+                    throw new DataAccessException("Không tiêu thụ được yêu cầu đặt lại mật khẩu, huỷ transaction");
+                }
+                resetRequestDao.invalidateRemaining(
+                        connection, pending.userId(), pending.requestId(), activationTime);
                 return true;
             });
+            return activated;
         } catch (DataAccessException e) {
-            // Transaction đã rollback: token, phiên và mật khẩu giữ nguyên trạng thái cũ.
+            // Transaction đã rollback: mật khẩu và phiên giữ nguyên trạng thái cũ.
             return false;
         }
     }
@@ -427,7 +417,7 @@ public class AuthServiceImplement implements AuthService {
 
     private void bestEffortCleanupHistory(Instant now) {
         try {
-            resetTokenDao.deleteHistoryOlderThan(now.minus(SessionPolicy.RESET_HISTORY_RETENTION));
+            resetRequestDao.deleteHistoryOlderThan(now.minus(SessionPolicy.RESET_HISTORY_RETENTION));
         } catch (DataAccessException ignored) {
             // Dọn dẹp là việc phụ, không được chặn yêu cầu đặt lại mật khẩu.
         }

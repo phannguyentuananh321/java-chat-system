@@ -147,7 +147,7 @@ class AuthFrameTest {
         frame = createFrame();
 
         JTextField emailField = findTextField(frame, "Địa chỉ email của bạn");
-        JButton sendButton = findButton(frame, "Gửi mã xác minh");
+        JButton sendButton = findButton(frame, "Gửi mật khẩu mới qua email");
         runOnEdt(findButton(frame, "Quên mật khẩu?")::doClick);
         runOnEdt(() -> emailField.setText("alice@student.edu.vn"));
 
@@ -155,46 +155,12 @@ class AuthFrameTest {
             runOnEdt(sendButton::doClick);
             assertTrue(frame.messageLatch.await(10, TimeUnit.SECONDS));
 
-            assertEquals(List.of("Nếu email đã đăng ký, mã xác minh đã được gửi.\n"
-                    + "Vui lòng kiểm tra hộp thư (hoặc outbox của hệ thống)."), frame.messages);
+            assertEquals(List.of("Nếu email đã đăng ký, mật khẩu tạm thời mới đã được gửi tới email của bạn.\n"
+                    + "Vui lòng đăng nhập bằng mật khẩu mới đó."), frame.messages);
             assertFalse(authService.requestOnEdt.get(), "requestPasswordReset không được chạy trên EDT");
             assertEquals("alice@student.edu.vn", authService.requestEmail.get());
             assertTrue(callOnEdt(sendButton::isEnabled), "nút phải bật lại sau khi hoàn thành");
-            assertEquals("Gửi mã xác minh", callOnEdt(sendButton::getText));
-        } finally {
-            disposeFrame();
-        }
-    }
-
-    @Test
-    void confirmSuccessClearsTokenFieldsAfterBackgroundReset() throws Exception {
-        authService.confirmResult = true;
-        frame = createFrame();
-
-        JTextField tokenField = findTextField(frame, "Mã xác minh trong email");
-        JPasswordField newPasswordField = findPasswordField(frame, 3);
-        JPasswordField confirmNewPasswordField = findPasswordField(frame, 4);
-        JButton confirmButton = findButton(frame, "Đặt lại mật khẩu");
-        runOnEdt(findButton(frame, "Quên mật khẩu?")::doClick);
-        runOnEdt(() -> {
-            tokenField.setText("123456");
-            newPasswordField.setText("newPassword123");
-            confirmNewPasswordField.setText("newPassword123");
-        });
-
-        try {
-            runOnEdt(confirmButton::doClick);
-            assertTrue(frame.messageLatch.await(10, TimeUnit.SECONDS));
-
-            assertEquals(List.of("Đặt lại mật khẩu thành công. Vui lòng đăng nhập lại."), frame.messages);
-            assertFalse(authService.confirmOnEdt.get(), "confirmPasswordReset không được chạy trên EDT");
-            assertEquals("123456", authService.confirmToken.get());
-            assertEquals("", callOnEdt(tokenField::getText), "token phải được xoá sau khi đặt lại thành công");
-            assertEquals("", callOnEdt(() -> new String(confirmNewPasswordField.getPassword())),
-                    "ô xác nhận mật khẩu mới cũng phải được xoá sau khi đặt lại thành công");
-            assertEquals("", callOnEdt(() -> new String(newPasswordField.getPassword())));
-            assertTrue(callOnEdt(confirmButton::isEnabled), "nút phải bật lại sau khi hoàn thành");
-            assertEquals("Đặt lại mật khẩu", callOnEdt(confirmButton::getText));
+            assertEquals("Gửi mật khẩu mới qua email", callOnEdt(sendButton::getText));
         } finally {
             disposeFrame();
         }
@@ -229,94 +195,36 @@ class AuthFrameTest {
     }
 
     @Test
-    void requestResetBlocksConfirmWhileRunning() throws Exception {
+    void requestResetDoubleSubmitCallsServiceOnce() throws Exception {
         authService.requestResult = true;
         authService.requestEntered = new CountDownLatch(1);
         authService.requestRelease = new CountDownLatch(1);
         frame = createFrame();
 
-        JButton sendButton = findButton(frame, "Gửi mã xác minh");
-        JButton confirmButton = findButton(frame, "Đặt lại mật khẩu");
+        JButton sendButton = findButton(frame, "Gửi mật khẩu mới qua email");
         JTextField emailField = findTextField(frame, "Địa chỉ email của bạn");
-        JTextField tokenField = findTextField(frame, "Mã xác minh trong email");
-        JPasswordField newPasswordField = findPasswordField(frame, 3);
         runOnEdt(findButton(frame, "Quên mật khẩu?")::doClick);
         runOnEdt(() -> emailField.setText("alice@student.edu.vn"));
 
         try {
             runOnEdt(sendButton::doClick);
             assertTrue(authService.requestEntered.await(10, TimeUnit.SECONDS));
-            assertFalse(callOnEdt(sendButton::isEnabled), "nút Gửi mã phải bị khoá khi đang chạy");
-            assertFalse(callOnEdt(confirmButton::isEnabled),
-                    "Confirm Reset phải bị khoá trong lúc Request Reset đang chạy");
+            assertFalse(callOnEdt(sendButton::isEnabled), "nút gửi phải bị khoá khi đang chạy");
+            assertEquals("Đang xử lý...", callOnEdt(sendButton::getText));
 
-            runOnEdt(confirmButton::doClick);
-            assertEquals(0, authService.confirmCalls.get(),
-                    "Confirm Reset không được gọi service khi Request Reset đang chạy");
+            runOnEdt(sendButton::doClick);
+            assertEquals(1, authService.requestCalls.get(),
+                    "submit trùng cùng một nút không được gọi service lần hai");
 
             authService.requestRelease.countDown();
             assertTrue(frame.messageLatch.await(10, TimeUnit.SECONDS));
-            assertTrue(callOnEdt(sendButton::isEnabled), "cả hai nút phải bật lại sau khi hoàn thành");
-            assertTrue(callOnEdt(confirmButton::isEnabled));
-            assertEquals("Gửi mã xác minh", callOnEdt(sendButton::getText));
-            assertEquals("Đặt lại mật khẩu", callOnEdt(confirmButton::getText));
-
-            // Sau khi Request kết thúc, Confirm submit lại bình thường.
-            runOnEdt(() -> {
-                tokenField.setText("123456");
-                newPasswordField.setText("newPassword123");
-                findPasswordField(frame, 4).setText("newPassword123");
-            });
-            runOnEdt(confirmButton::doClick);
-            waitForMessageCount(2);
-            assertEquals(1, authService.confirmCalls.get());
+            assertEquals(List.of("Nếu email đã đăng ký, mật khẩu tạm thời mới đã được gửi tới email của bạn.\n"
+                    + "Vui lòng đăng nhập bằng mật khẩu mới đó."), frame.messages);
+            assertTrue(callOnEdt(sendButton::isEnabled), "nút phải bật lại sau khi hoàn thành");
+            assertEquals("Gửi mật khẩu mới qua email", callOnEdt(sendButton::getText));
         } finally {
             if (authService.requestRelease != null) {
                 authService.requestRelease.countDown();
-            }
-            disposeFrame();
-        }
-    }
-
-    @Test
-    void confirmResetBlocksRequestWhileRunning() throws Exception {
-        authService.confirmResult = true;
-        authService.confirmEntered = new CountDownLatch(1);
-        authService.confirmRelease = new CountDownLatch(1);
-        frame = createFrame();
-
-        JButton sendButton = findButton(frame, "Gửi mã xác minh");
-        JButton confirmButton = findButton(frame, "Đặt lại mật khẩu");
-        JTextField tokenField = findTextField(frame, "Mã xác minh trong email");
-        JPasswordField newPasswordField = findPasswordField(frame, 3);
-        JPasswordField confirmNewPasswordField = findPasswordField(frame, 4);
-        runOnEdt(findButton(frame, "Quên mật khẩu?")::doClick);
-        runOnEdt(() -> {
-            tokenField.setText("123456");
-            newPasswordField.setText("newPassword123");
-            confirmNewPasswordField.setText("newPassword123");
-        });
-
-        try {
-            runOnEdt(confirmButton::doClick);
-            assertTrue(authService.confirmEntered.await(10, TimeUnit.SECONDS));
-            assertFalse(callOnEdt(confirmButton::isEnabled), "nút Đặt lại mật khẩu phải bị khoá khi đang chạy");
-            assertFalse(callOnEdt(sendButton::isEnabled),
-                    "Request Reset phải bị khoá trong lúc Confirm Reset đang chạy");
-
-            runOnEdt(sendButton::doClick);
-            assertEquals(0, authService.requestCalls.get(),
-                    "Request Reset không được gọi service khi Confirm Reset đang chạy");
-
-            authService.confirmRelease.countDown();
-            assertTrue(frame.messageLatch.await(10, TimeUnit.SECONDS));
-            assertEquals(List.of("Đặt lại mật khẩu thành công. Vui lòng đăng nhập lại."), frame.messages);
-            assertTrue(callOnEdt(sendButton::isEnabled), "cả hai nút phải bật lại sau khi hoàn thành");
-            assertTrue(callOnEdt(confirmButton::isEnabled));
-            assertCurrentCard(AuthFrame.CARD_LOGIN);
-        } finally {
-            if (authService.confirmRelease != null) {
-                authService.confirmRelease.countDown();
             }
             disposeFrame();
         }
@@ -431,7 +339,7 @@ class AuthFrameTest {
         frame = createFrame();
 
         JTextField emailField = findTextField(frame, "Địa chỉ email của bạn");
-        JButton sendButton = findButton(frame, "Gửi mã xác minh");
+        JButton sendButton = findButton(frame, "Gửi mật khẩu mới qua email");
         JButton goForgotButton = findButton(frame, "Quên mật khẩu?");
         JButton forgotBackButton = findButton(frame, "Quay lại màn hình Đăng nhập");
 
@@ -896,61 +804,11 @@ class AuthFrameTest {
     }
 
     @Test
-    void resetMismatchAndShortPasswordDoNotCallService() throws Exception {
-        frame = createFrame();
-
-        JTextField tokenField = findTextField(frame, "Mã xác minh trong email");
-        JPasswordField newPasswordField = findPasswordField(frame, 3);
-        JPasswordField confirmNewPasswordField = findPasswordField(frame, 4);
-        JButton confirmButton = findButton(frame, "Đặt lại mật khẩu");
-        runOnEdt(findButton(frame, "Quên mật khẩu?")::doClick);
-        runOnEdt(() -> {
-            tokenField.setText("123456");
-            newPasswordField.setText("newPassword123");
-            confirmNewPasswordField.setText("newPassword999");
-        });
-
-        try {
-            runOnEdt(confirmButton::doClick);
-
-            assertEquals(List.of("Mật khẩu mới nhập lại không khớp."), frame.messages);
-            assertEquals(0, authService.confirmCalls.get(),
-                    "mật khẩu mới không khớp không được gọi Service");
-            assertEquals("123456", callOnEdt(tokenField::getText), "không được mất dữ liệu form khi validate lỗi");
-            assertTrue(callOnEdt(confirmButton::isEnabled));
-
-            runOnEdt(() -> {
-                newPasswordField.setText("abc1234");
-                confirmNewPasswordField.setText("abc1234");
-            });
-            runOnEdt(confirmButton::doClick);
-
-            assertEquals(List.of("Mật khẩu mới nhập lại không khớp.", "Mật khẩu mới phải có ít nhất 8 ký tự."),
-                    frame.messages);
-            assertEquals(0, authService.confirmCalls.get(),
-                    "mật khẩu mới dưới 8 ký tự không được gọi Service");
-
-            runOnEdt(() -> {
-                newPasswordField.setText("a".repeat(73));
-                confirmNewPasswordField.setText("a".repeat(73));
-            });
-            runOnEdt(confirmButton::doClick);
-
-            assertEquals(3, frame.messages.size());
-            assertEquals("Mật khẩu mới quá dài. Vui lòng nhập mật khẩu tối đa 72 bytes.", frame.messages.get(2));
-            assertEquals(0, authService.confirmCalls.get(),
-                    "mật khẩu mới vượt 72 byte UTF-8 không được gọi Service");
-        } finally {
-            disposeFrame();
-        }
-    }
-
-    @Test
     void requestResetWithInvalidEmailDoesNotCallService() throws Exception {
         frame = createFrame();
 
         JTextField emailField = findTextField(frame, "Địa chỉ email của bạn");
-        JButton sendButton = findButton(frame, "Gửi mã xác minh");
+        JButton sendButton = findButton(frame, "Gửi mật khẩu mới qua email");
         runOnEdt(findButton(frame, "Quên mật khẩu?")::doClick);
         runOnEdt(() -> emailField.setText("alice-at-example.com"));
 
@@ -1131,7 +989,6 @@ class AuthFrameTest {
         volatile boolean loginResult = true;
         volatile boolean registerResult = true;
         volatile boolean requestResult = true;
-        volatile boolean confirmResult = true;
         volatile RuntimeException loginFailure;
         volatile boolean simulateSession;
         volatile long sessionIdOnLogin;
@@ -1143,8 +1000,6 @@ class AuthFrameTest {
         volatile CountDownLatch registerRelease;
         volatile CountDownLatch requestEntered;
         volatile CountDownLatch requestRelease;
-        volatile CountDownLatch confirmEntered;
-        volatile CountDownLatch confirmRelease;
 
         final AtomicInteger loginCalls = new AtomicInteger();
         final AtomicBoolean loginOnEdt = new AtomicBoolean(true);
@@ -1155,9 +1010,6 @@ class AuthFrameTest {
         final AtomicInteger requestCalls = new AtomicInteger();
         final AtomicBoolean requestOnEdt = new AtomicBoolean(true);
         final AtomicReference<String> requestEmail = new AtomicReference<>();
-        final AtomicInteger confirmCalls = new AtomicInteger();
-        final AtomicBoolean confirmOnEdt = new AtomicBoolean(true);
-        final AtomicReference<String> confirmToken = new AtomicReference<>();
         final AtomicInteger logoutCalls = new AtomicInteger();
         final CountDownLatch logoutLatch = new CountDownLatch(1);
         final List<Long> revokedSessions = new CopyOnWriteArrayList<>();
@@ -1209,15 +1061,6 @@ class AuthFrameTest {
             requestOnEdt.set(SwingUtilities.isEventDispatchThread());
             awaitRelease(requestEntered, requestRelease);
             return requestResult;
-        }
-
-        @Override
-        public boolean confirmPasswordReset(String token, String newPassword) {
-            confirmCalls.incrementAndGet();
-            confirmToken.set(token);
-            confirmOnEdt.set(SwingUtilities.isEventDispatchThread());
-            awaitRelease(confirmEntered, confirmRelease);
-            return confirmResult;
         }
 
         @Override
