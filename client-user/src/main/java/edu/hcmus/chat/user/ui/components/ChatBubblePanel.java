@@ -21,19 +21,29 @@ public class ChatBubblePanel extends JPanel {
     private static final Color HIGHLIGHTED_BACKGROUND = new Color(198, 239, 206);
 
     private final long messageId;
+    private final int senderId;
+    private final boolean mine;
     private final JPanel bubbleContainer;
     private final Color originalBackground;
     private boolean selectable;
     private boolean selected;
     private boolean highlighted;
     private Consumer<Long> onSelectionToggle = id -> { };
+    private Consumer<MouseEvent> onPopupRequest = event -> { };
 
     public ChatBubblePanel(String senderName, String messageContent, String time, boolean isMe) {
-        this(0L, senderName, messageContent, time, isMe);
+        this(0L, -1, senderName, messageContent, time, isMe);
     }
 
     public ChatBubblePanel(long messageId, String senderName, String messageContent, String time, boolean isMe) {
+        this(messageId, -1, senderName, messageContent, time, isMe);
+    }
+
+    public ChatBubblePanel(long messageId, int senderId, String senderName, String messageContent,
+                           String time, boolean isMe) {
         this.messageId = messageId;
+        this.senderId = senderId;
+        this.mine = isMe;
         setLayout(new BorderLayout());
         setOpaque(false);
         setBorder(new EmptyBorder(4, 10, 4, 10));
@@ -93,18 +103,24 @@ public class ChatBubblePanel extends JPanel {
         bubbleContainer.add(timeLabel);
         originalBackground = bubbleContainer.getBackground();
 
-        MouseAdapter toggleOnClick = new MouseAdapter() {
+        MouseAdapter bubbleMouse = new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent e) {
+                handlePopupTrigger(e);
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                handlePopupTrigger(e);
+            }
+
             @Override
             public void mouseClicked(MouseEvent e) {
-                if (selectable) {
-                    selected = !selected;
-                    refreshBackground();
-                    onSelectionToggle.accept(messageId);
-                }
+                handleBubbleClick(e);
             }
         };
-        bubbleContainer.addMouseListener(toggleOnClick);
-        messageArea.addMouseListener(toggleOnClick);
+        bubbleContainer.addMouseListener(bubbleMouse);
+        messageArea.addMouseListener(bubbleMouse);
 
         // Left / right alignment
         JPanel alignmentPanel = new JPanel(new FlowLayout(isMe ? FlowLayout.RIGHT : FlowLayout.LEFT, 0, 0));
@@ -116,6 +132,36 @@ public class ChatBubblePanel extends JPanel {
 
     public long getMessageId() {
         return messageId;
+    }
+
+    public int getSenderId() {
+        return senderId;
+    }
+
+    public boolean isMine() {
+        return mine;
+    }
+
+    public void setOnPopupRequest(Consumer<MouseEvent> onPopupRequest) {
+        this.onPopupRequest = onPopupRequest == null ? event -> { } : onPopupRequest;
+    }
+
+    /** Right-click (popup trigger) asks the owner to show the message popup menu. */
+    void handlePopupTrigger(MouseEvent e) {
+        if (e.isPopupTrigger()) {
+            onPopupRequest.accept(e);
+        }
+    }
+
+    /** Left click toggles multi-selection in selection mode; otherwise it asks for the popup. */
+    void handleBubbleClick(MouseEvent e) {
+        if (selectable) {
+            selected = !selected;
+            refreshBackground();
+            onSelectionToggle.accept(messageId);
+        } else if (e.getButton() == MouseEvent.BUTTON1) {
+            onPopupRequest.accept(e);
+        }
     }
 
     public void setSelectable(boolean selectable, Consumer<Long> onToggle) {

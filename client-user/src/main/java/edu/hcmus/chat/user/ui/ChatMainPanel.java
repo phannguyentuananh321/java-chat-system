@@ -65,10 +65,7 @@ public class ChatMainPanel extends JPanel {
 
     private Runnable onLogoutRequested;
 
-    private JButton reportSpamButton;
-    private JButton groupManageButton;
-    private JButton selectToggleButton;
-    private JButton deleteSelectedButton;
+    private JMenuItem conversationManageItem;
 
     private DefaultListModel<DummyContact> contactListModel;
     private JList<DummyContact> contactList;
@@ -266,24 +263,27 @@ public class ChatMainPanel extends JPanel {
         titleContainer.add(activeChatStatusLabel);
         chatHeader.add(titleContainer, BorderLayout.WEST);
 
-        reportSpamButton = Theme.createSecondaryButton("Báo cáo spam");
-        reportSpamButton.addActionListener(e -> handleReportSpam());
-        reportSpamButton.setVisible(false);
+        // One compact conversation-menu button instead of a row of actions:
+        // per-message operations live on the message popup (see bubble click).
+        JButton conversationMenuButton = Theme.createSecondaryButton("...");
+        conversationMenuButton.setFont(Theme.FONT_BOLD);
+        conversationMenuButton.setToolTipText("Thao tác hội thoại");
+        JPopupMenu conversationMenu = new JPopupMenu();
+        conversationManageItem = new JMenuItem("Quản lý nhóm");
+        conversationManageItem.addActionListener(e -> openGroupManage());
+        conversationMenu.add(conversationManageItem);
+        JMenuItem selectManyItem = new JMenuItem("Chọn nhiều tin nhắn để xóa");
+        selectManyItem.addActionListener(e -> enterSelectionMode());
+        conversationMenu.add(selectManyItem);
+        JMenuItem clearHistoryItem = new JMenuItem("Xóa toàn bộ lịch sử chat");
+        clearHistoryItem.addActionListener(e -> handleClearHistory());
+        conversationMenu.add(clearHistoryItem);
+        conversationMenuButton.addActionListener(e ->
+                conversationMenu.show(conversationMenuButton, 0, conversationMenuButton.getHeight()));
 
         JPanel headerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         headerActions.setOpaque(false);
-        selectToggleButton = Theme.createSecondaryButton("Chọn tin nhắn");
-        selectToggleButton.setEnabled(false);
-        selectToggleButton.addActionListener(e -> toggleSelectionMode());
-        deleteSelectedButton = Theme.createSecondaryButton("Xóa đã chọn");
-        deleteSelectedButton.setEnabled(false);
-        deleteSelectedButton.setVisible(false);
-        deleteSelectedButton.addActionListener(e -> handleDeleteSelectedMessages());
-        groupManageButton = Theme.createSecondaryButton("Quản lý nhóm");
-        groupManageButton.addActionListener(e -> openGroupManage());
-        groupManageButton.setVisible(false);
-        headerActions.add(selectToggleButton);
-        headerActions.add(deleteSelectedButton);
+        headerActions.add(conversationMenuButton);
         chatHeader.add(headerActions, BorderLayout.EAST);
 
         JPanel chatTools = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
@@ -294,22 +294,9 @@ public class ChatMainPanel extends JPanel {
         messageSearchField.putClientProperty("JTextField.placeholderText", "Tìm chuỗi trong đoạn chat này...");
         JButton btnSearchInChat = Theme.createSecondaryButton("Tìm trong đoạn chat");
         btnSearchInChat.addActionListener(e -> searchInCurrentConversation());
-        JButton btnClearHistory = Theme.createSecondaryButton("Xóa lịch sử");
-        btnClearHistory.addActionListener(e -> handleClearHistory());
         chatTools.add(messageSearchField);
         chatTools.add(btnSearchInChat);
-        chatTools.add(btnClearHistory);
-
-        JPanel conversationActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        conversationActions.setOpaque(false);
-        conversationActions.add(groupManageButton);
-        conversationActions.add(reportSpamButton);
-
-        JPanel toolsRow = new JPanel(new BorderLayout(10, 0));
-        toolsRow.setOpaque(false);
-        toolsRow.add(chatTools, BorderLayout.WEST);
-        toolsRow.add(conversationActions, BorderLayout.EAST);
-        chatHeader.add(toolsRow, BorderLayout.SOUTH);
+        chatHeader.add(chatTools, BorderLayout.SOUTH);
 
         chatPanel.add(chatHeader, BorderLayout.NORTH);
 
@@ -515,19 +502,6 @@ public class ChatMainPanel extends JPanel {
             highlightedBubble.setHighlighted(false);
             highlightedBubble = null;
         }
-        if (selectToggleButton != null) {
-            selectToggleButton.setEnabled(true);
-            selectToggleButton.setText("Chọn tin nhắn");
-        }
-        if (deleteSelectedButton != null) {
-            deleteSelectedButton.setEnabled(false);
-            deleteSelectedButton.setVisible(false);
-            deleteSelectedButton.setText("Xóa đã chọn");
-            if (deleteSelectedButton.getParent() != null) {
-                deleteSelectedButton.getParent().revalidate();
-                deleteSelectedButton.getParent().repaint();
-            }
-        }
         activeChatTitleLabel.setText(contact.name());
 
         if (contact.isGroup()) {
@@ -549,16 +523,8 @@ public class ChatMainPanel extends JPanel {
             activeChatStatusLabel.setForeground(Theme.TEXT_MUTED);
         }
 
-        if (reportSpamButton != null) {
-            // Spam reporting applies to direct chats and to groups alike:
-            // the scope only requires the reported user to have chatted
-            // with me. In a group the handler asks which member to report.
-            reportSpamButton.setVisible(true);
-            reportSpamButton.setEnabled(true);
-            reportSpamButton.setText("Báo cáo spam");
-        }
-        if (groupManageButton != null) {
-            groupManageButton.setVisible(contact.isGroup());
+        if (conversationManageItem != null) {
+            conversationManageItem.setVisible(contact.isGroup());
         }
 
         // Load this conversation's bubble list
@@ -587,12 +553,14 @@ public class ChatMainPanel extends JPanel {
         for (DummyMessage msg : messages) {
             ChatBubblePanel bubble = new ChatBubblePanel(
                     msg.messageId(),
+                    msg.senderId(),
                     msg.senderName(),
                     msg.content(),
                     msg.timestamp(),
                     msg.isMe()
             );
             bubble.setSelectable(false, this::toggleMessageSelection);
+            bubble.setOnPopupRequest(event -> showMessagePopup(bubble, event));
             messageListContainer.add(bubble);
         }
 
@@ -606,20 +574,28 @@ public class ChatMainPanel extends JPanel {
         });
     }
 
-    private void toggleSelectionMode() {
-        selectionMode = !selectionMode;
+    private void enterSelectionMode() {
+        if (selectionMode || currentActiveContact == null) {
+            return;
+        }
+        selectionMode = true;
         selectedMessageIds.clear();
         forEachBubble(bubble -> {
-            bubble.setSelectable(selectionMode, this::toggleMessageSelection);
+            bubble.setSelectable(true, this::toggleMessageSelection);
             bubble.setSelectedVisual(false);
         });
-        selectToggleButton.setText(selectionMode ? "Hủy chọn" : "Chọn tin nhắn");
-        deleteSelectedButton.setVisible(selectionMode);
-        updateDeleteSelectedButton();
-        if (deleteSelectedButton.getParent() != null) {
-            deleteSelectedButton.getParent().revalidate();
-            deleteSelectedButton.getParent().repaint();
+    }
+
+    private void exitSelectionMode() {
+        if (!selectionMode) {
+            return;
         }
+        selectionMode = false;
+        selectedMessageIds.clear();
+        forEachBubble(bubble -> {
+            bubble.setSelectable(false, this::toggleMessageSelection);
+            bubble.setSelectedVisual(false);
+        });
     }
 
     private void toggleMessageSelection(long messageId) {
@@ -629,19 +605,62 @@ public class ChatMainPanel extends JPanel {
         if (!selectedMessageIds.remove(messageId)) {
             selectedMessageIds.add(messageId);
         }
-        updateDeleteSelectedButton();
     }
 
-    private void updateDeleteSelectedButton() {
-        if (deleteSelectedButton == null) {
+    /** Message operations live on the bubble popup, not on the cramped header bar. */
+    private void showMessagePopup(ChatBubblePanel bubble, java.awt.event.MouseEvent event) {
+        JPopupMenu popup = new JPopupMenu();
+        if (selectionMode) {
+            JMenuItem deleteSelectedItem = new JMenuItem(selectedMessageIds.isEmpty()
+                    ? "Xóa các tin đã chọn"
+                    : "Xóa các tin đã chọn (" + selectedMessageIds.size() + ")");
+            deleteSelectedItem.setEnabled(!selectedMessageIds.isEmpty());
+            deleteSelectedItem.addActionListener(e -> handleDeleteSelectedMessages());
+            popup.add(deleteSelectedItem);
+            popup.addSeparator();
+            JMenuItem cancelItem = new JMenuItem("Hủy chọn");
+            cancelItem.addActionListener(e -> exitSelectionMode());
+            popup.add(cancelItem);
+        } else {
+            JMenuItem deleteItem = new JMenuItem("Xóa tin nhắn này");
+            deleteItem.addActionListener(e -> deleteSingleMessage(bubble.getMessageId()));
+            popup.add(deleteItem);
+            if (!bubble.isMine() && bubble.getSenderId() > 0) {
+                JMenuItem reportItem = new JMenuItem("Báo cáo spam người gửi");
+                reportItem.addActionListener(e -> reportSpamForSender(bubble.getSenderId()));
+                popup.add(reportItem);
+            }
+            popup.addSeparator();
+            JMenuItem selectManyItem = new JMenuItem("Chọn nhiều tin nhắn để xóa");
+            selectManyItem.addActionListener(e -> enterSelectionMode());
+            popup.add(selectManyItem);
+        }
+        popup.show(event.getComponent(), event.getX(), event.getY());
+    }
+
+    private void deleteSingleMessage(long messageId) {
+        if (currentActiveContact == null) {
             return;
         }
-        boolean hasSelection = !selectedMessageIds.isEmpty();
-        deleteSelectedButton.setVisible(selectionMode);
-        deleteSelectedButton.setEnabled(selectionMode && hasSelection);
-        deleteSelectedButton.setText(hasSelection
-                ? "Xóa đã chọn (" + selectedMessageIds.size() + ")"
-                : "Xóa đã chọn");
+        int confirm = JOptionPane.showConfirmDialog(this,
+                "Bạn có chắc muốn xóa tin nhắn này khỏi lịch sử của mình?",
+                "Xác nhận xóa", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (confirm != JOptionPane.YES_OPTION) {
+            return;
+        }
+        try {
+            boolean deleted = chatService.deleteMessages(
+                    currentActiveContact.conversationId(), List.of(messageId));
+            if (deleted) {
+                JOptionPane.showMessageDialog(this, "Đã xóa tin nhắn.", "Thông báo", JOptionPane.INFORMATION_MESSAGE);
+                selectConversation(currentActiveContact);
+            } else {
+                JOptionPane.showMessageDialog(this, "Không xóa được tin nhắn này.", "Lỗi", JOptionPane.ERROR_MESSAGE);
+            }
+        } catch (IllegalStateException e) {
+            activeChatStatusLabel.setText("Chưa xác minh phiên đăng nhập");
+            activeChatStatusLabel.setForeground(Theme.DANGER_COLOR);
+        }
     }
 
     private void forEachBubble(java.util.function.Consumer<ChatBubblePanel> action) {
@@ -936,65 +955,17 @@ public class ChatMainPanel extends JPanel {
     }
 
     /**
-     * Distinct senders (excluding the current user) appearing in the given
-     * messages, in first-appearance order: the report candidates in a group.
-     * Anyone listed has by construction sent a message in a conversation
-     * shared with the current user, satisfying the service evidence rule.
+     * Reports the sender of the message whose popup was used. The sender
+     * necessarily sent a message in this shared conversation, satisfying
+     * the service evidence rule; no picker or header button is needed.
      */
-    static java.util.LinkedHashMap<Integer, String> spamReportCandidates(
-            List<DummyMessage> messages, int currentUserId) {
-        java.util.LinkedHashMap<Integer, String> candidates = new java.util.LinkedHashMap<>();
-        if (messages != null) {
-            for (DummyMessage message : messages) {
-                if (message.senderId() > 0 && message.senderId() != currentUserId) {
-                    candidates.putIfAbsent(message.senderId(), message.senderName());
-                }
-            }
-        }
-        return candidates;
-    }
-
-    private void handleReportSpam() {
-        DummyContact contact = currentActiveContact;
-        if (contact == null) {
+    private void reportSpamForSender(int reportedUserId) {
+        if (currentActiveContact == null || reportedUserId <= 0) {
             return;
         }
         try {
-            boolean isGroup = contact.isGroup();
-            int reportedUserId;
-            if (isGroup) {
-                Integer currentUserId = SessionContext.currentUserId();
-                var candidates = spamReportCandidates(
-                        chatService.getMessages(contact.conversationId()),
-                        currentUserId == null ? -1 : currentUserId);
-                if (candidates.isEmpty()) {
-                    JOptionPane.showMessageDialog(this,
-                            "Chưa có thành viên nào gửi tin nhắn trong nhóm này để báo cáo.",
-                            "Thông báo", JOptionPane.INFORMATION_MESSAGE);
-                    return;
-                }
-                java.util.List<String> labels = candidates.entrySet().stream()
-                        .map(entry -> entry.getValue() + " (ID " + entry.getKey() + ")")
-                        .toList();
-                Object chosen = JOptionPane.showInputDialog(this,
-                        "Chọn thành viên muốn báo cáo spam:", "Báo cáo spam",
-                        JOptionPane.QUESTION_MESSAGE, null, labels.toArray(), labels.get(0));
-                if (chosen == null) {
-                    return;
-                }
-                reportedUserId = new ArrayList<>(candidates.keySet()).get(labels.indexOf(chosen.toString()));
-            } else {
-                if (contact.otherUserId() <= 0) {
-                    return;
-                }
-                reportedUserId = contact.otherUserId();
-            }
             boolean reported = friendService.reportSpam(reportedUserId);
             if (reported) {
-                if (!isGroup) {
-                    reportSpamButton.setEnabled(false);
-                    reportSpamButton.setText("Đã báo cáo");
-                }
                 JOptionPane.showMessageDialog(this,
                         "Đã gửi báo cáo spam.", "Thông báo", JOptionPane.INFORMATION_MESSAGE);
             } else {
