@@ -3,29 +3,47 @@ package edu.hcmus.chat.user.dao;
 import edu.hcmus.chat.user.ui.DummyUserData.DummyFriend;
 import edu.hcmus.chat.user.ui.DummyUserData.DummyFriendRequest;
 import java.sql.*;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
 public class FriendDaoImplement implements FriendDao {
-    @Override 
-    public List<DummyFriend> findFriendsByUserId(int currentUserId) {
+
+    private static String likePattern(String raw) {
+        if (raw == null) {
+            return "%";
+        }
+        String escaped = raw.trim()
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
+        return escaped.isEmpty() ? "%" : "%" + escaped + "%";
+    }
+
+    @Override
+    public List<DummyFriend> findFriendsByUserId(int currentUserId, Instant onlineSince, String nameFilter) {
         List<DummyFriend> friends = new ArrayList<>();
         String sql = """
         SELECT u.user_id, u.username, u.full_name, u.email,
                EXISTS (
                 SELECT 1 FROM user_sessions s
-                WHERE s.user_id = u.user_id AND s.logout_at IS NULL
+                WHERE s.user_id = u.user_id AND s.logout_at IS NULL AND s.last_seen_at >= ?
                ) AS is_online
             FROM friendships f
             JOIN users u ON u.user_id = CASE WHEN f.user_low_id = ? THEN f.user_high_id ELSE f.user_low_id END
             WHERE (f.user_low_id = ? OR f.user_high_id = ?) AND u.deleted_at IS NULL
+              AND (u.username LIKE ? OR u.full_name LIKE ?)
             ORDER BY u.full_name
         """;
 
         try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setInt(1, currentUserId);
+            String pattern = likePattern(nameFilter);
+            stmt.setTimestamp(1, Timestamp.from(onlineSince));
             stmt.setInt(2, currentUserId);
             stmt.setInt(3, currentUserId);
+            stmt.setInt(4, currentUserId);
+            stmt.setString(5, pattern);
+            stmt.setString(6, pattern);
 
             try (ResultSet rs = stmt.executeQuery()) {
                 while (rs.next()) {
@@ -45,19 +63,23 @@ public class FriendDaoImplement implements FriendDao {
         return friends;
     }
 
-    @Override 
-    public List<DummyFriendRequest> findPendingRequestsByReceiverId(int currentUserId) {
+    @Override
+    public List<DummyFriendRequest> findPendingRequestsByReceiverId(int currentUserId, String nameFilter) {
         List<DummyFriendRequest> requests = new ArrayList<>();
         String sql = """
         SELECT fr.request_id, u.user_id AS sender_id, u.full_name, u.email, DATE_FORMAT(fr.created_at, '%d/%m/%Y %H:%i') AS request_time
         FROM friend_requests fr
         JOIN users u ON u.user_id = fr.sender_id
         WHERE fr.receiver_id = ? AND fr.status = 'PENDING' AND u.deleted_at IS NULL
+          AND (u.username LIKE ? OR u.full_name LIKE ?)
         ORDER BY fr.created_at DESC
         """;
 
         try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
+            String pattern = likePattern(nameFilter);
             stmt.setInt(1, currentUserId);
+            stmt.setString(2, pattern);
+            stmt.setString(3, pattern);
 
             try (ResultSet rs = stmt.executeQuery()) {
                 while (rs.next()) {
@@ -77,7 +99,56 @@ public class FriendDaoImplement implements FriendDao {
         return requests;
     }
 
-    @Override 
+    @Override
+    public List<DummyFriend> searchUsers(String query, int currentUserId, Instant onlineSince) {
+        List<DummyFriend> results = new ArrayList<>();
+        if (query == null || query.trim().isEmpty()) {
+            return results;
+        }
+        String sql = """
+        SELECT u.user_id, u.username, u.full_name, u.email,
+               EXISTS (
+                SELECT 1 FROM user_sessions s
+                WHERE s.user_id = u.user_id AND s.logout_at IS NULL AND s.last_seen_at >= ?
+               ) AS is_online
+            FROM users u
+            WHERE u.deleted_at IS NULL
+              AND u.user_id <> ?
+              AND (u.username LIKE ? OR u.full_name LIKE ?)
+              AND NOT EXISTS (
+                SELECT 1 FROM user_blocks b
+                WHERE b.blocker_user_id = u.user_id AND b.blocked_user_id = ?
+              )
+            ORDER BY u.full_name
+            LIMIT 50
+        """;
+
+        try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
+            String pattern = likePattern(query);
+            stmt.setTimestamp(1, Timestamp.from(onlineSince));
+            stmt.setInt(2, currentUserId);
+            stmt.setString(3, pattern);
+            stmt.setString(4, pattern);
+            stmt.setInt(5, currentUserId);
+
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    results.add(new DummyFriend(
+                            rs.getInt("user_id"),
+                            rs.getString("username"),
+                            rs.getString("full_name"),
+                            rs.getString("email"),
+                            rs.getBoolean("is_online")
+                    ));
+                }
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return results;
+    }
+
+    @Override
     public Integer findUserIdByUsername(String username) {
         String sql = "SELECT user_id FROM users WHERE username = ? AND deleted_at IS NULL";
         try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -96,10 +167,39 @@ public class FriendDaoImplement implements FriendDao {
 
     @Override
     public boolean insertFriendRequest(int senderId, int receiverId) {
-        String sql = "INSERT INTO friend_requests (sender_id, receiver_id, status) VALUES (?, ?, 'PENDING')";
+        // Chốt chặn ngay trong SQL: không gửi được khi một trong hai chiều
+        // block tồn tại, khi hai người đã là bạn, hoặc đã có lời mời chờ
+        // cùng chiều (tránh duplicate do race/UI gọi trùng).
+        String sql = """
+                INSERT INTO friend_requests (sender_id, receiver_id, status)
+                SELECT ?, ?, 'PENDING'
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM user_blocks b
+                    WHERE (b.blocker_user_id = ? AND b.blocked_user_id = ?)
+                       OR (b.blocker_user_id = ? AND b.blocked_user_id = ?)
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM friendships f
+                    WHERE f.user_low_id = LEAST(?, ?) AND f.user_high_id = GREATEST(?, ?)
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM friend_requests fr
+                    WHERE fr.sender_id = ? AND fr.receiver_id = ? AND fr.status = 'PENDING'
+                )
+                """;
         try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setInt(1, senderId);
             stmt.setInt(2, receiverId);
+            stmt.setInt(3, senderId);
+            stmt.setInt(4, receiverId);
+            stmt.setInt(5, receiverId);
+            stmt.setInt(6, senderId);
+            stmt.setInt(7, senderId);
+            stmt.setInt(8, receiverId);
+            stmt.setInt(9, senderId);
+            stmt.setInt(10, receiverId);
+            stmt.setInt(11, senderId);
+            stmt.setInt(12, receiverId);
             return stmt.executeUpdate() > 0;
         }
         catch (SQLException e) {
@@ -157,7 +257,7 @@ public class FriendDaoImplement implements FriendDao {
         }
     }
 
-    @Override 
+    @Override
     public boolean rejectFriendRequest(int requestId, int currentUserId) {
         String sql = "UPDATE friend_requests SET status = 'REJECTED', responded_at = CURRENT_TIMESTAMP WHERE request_id = ? AND receiver_id = ? AND status = 'PENDING'";
         try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -171,7 +271,7 @@ public class FriendDaoImplement implements FriendDao {
         }
     }
 
-    @Override 
+    @Override
     public boolean deleteFriendship(int userId1, int userId2) {
         int lowId = Math.min(userId1, userId2);
         int highId = Math.max(userId1, userId2);
@@ -187,9 +287,9 @@ public class FriendDaoImplement implements FriendDao {
         }
     }
 
-    @Override 
+    @Override
     public boolean insertUserBlock(int blockerId, int blockedId) {
-        String sql = "INSERT IGNORE INTO user_blocks (blocker_id, blocked_id) VALUES (?, ?)";
+        String sql = "INSERT IGNORE INTO user_blocks (blocker_user_id, blocked_user_id) VALUES (?, ?)";
         try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setInt(1, blockerId);
             stmt.setInt(2, blockedId);
@@ -201,5 +301,3 @@ public class FriendDaoImplement implements FriendDao {
         }
     }
 }
-
-

@@ -15,7 +15,8 @@ public final class DummyUserData {
             String lastTime,
             boolean isGroup,
             boolean isOnline,
-            int unreadCount
+            int unreadCount,
+            int otherUserId
     ) {}
 
     public record DummyMessage(
@@ -50,10 +51,10 @@ public final class DummyUserData {
 
     static {
         // 1. Danh sách 4 cuộc trò chuyện khác nhau
-        DUMMY_CONTACTS.add(new DummyContact(2, "Nhóm Đồ Án Java HCMUS", "Lê Quang C: Ok, mình chuẩn bị dữ liệu và test các chức năng.", "09:18", true, true, 2));
-        DUMMY_CONTACTS.add(new DummyContact(1, "Trần Thị B", "Ok bạn, mình đang hoàn thiện phần bong bóng chat.", "10:16", false, true, 0));
-        DUMMY_CONTACTS.add(new DummyContact(3, "Lê Quang C", "Cảm ơn bạn, mình thấy rồi!", "Hôm qua", false, false, 0));
-        DUMMY_CONTACTS.add(new DummyContact(4, "Hoàng Văn E", "Ok cảm ơn bạn nhiều!", "08/11", false, false, 0));
+        DUMMY_CONTACTS.add(new DummyContact(2, "Nhóm Đồ Án Java HCMUS", "Lê Quang C: Ok, mình chuẩn bị dữ liệu và test các chức năng.", "09:18", true, true, 2, 0));
+        DUMMY_CONTACTS.add(new DummyContact(1, "Trần Thị B", "Ok bạn, mình đang hoàn thiện phần bong bóng chat.", "10:16", false, true, 0, 3));
+        DUMMY_CONTACTS.add(new DummyContact(3, "Lê Quang C", "Cảm ơn bạn, mình thấy rồi!", "Hôm qua", false, false, 0, 4));
+        DUMMY_CONTACTS.add(new DummyContact(4, "Hoàng Văn E", "Ok cảm ơn bạn nhiều!", "08/11", false, false, 0, 6));
 
         // 2. Tin nhắn riêng biệt cho từng cuộc trò chuyện:
 

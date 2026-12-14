@@ -2,6 +2,7 @@ package edu.hcmus.chat.user.ui;
 
 import edu.hcmus.chat.common.ui.Theme;
 import edu.hcmus.chat.user.service.ChatService;
+import edu.hcmus.chat.user.service.FriendService;
 import edu.hcmus.chat.user.service.UserServiceFactory;
 import edu.hcmus.chat.user.ui.components.ChatBubblePanel;
 import edu.hcmus.chat.user.ui.components.ConversationListCellRenderer;
@@ -27,6 +28,9 @@ import java.util.List;
 public class ChatMainPanel extends JPanel {
 
     private final ChatService chatService = UserServiceFactory.getChatService();
+    private final FriendService friendService = UserServiceFactory.getFriendService();
+
+    private JButton reportSpamButton;
 
     private DefaultListModel<DummyContact> contactListModel;
     private JList<DummyContact> contactList;
@@ -94,7 +98,12 @@ public class ChatMainPanel extends JPanel {
             JFrame friendFrame = new JFrame("Quản lý bạn bè & Lời mời kết bạn");
             friendFrame.setSize(850, 550);
             friendFrame.setLocationRelativeTo(this);
-            friendFrame.setContentPane(new FriendManagementPanel());
+            FriendManagementPanel friendPanel = new FriendManagementPanel();
+            friendPanel.setOnChatRequested(conversationId -> {
+                loadConversations();
+                selectConversationById(conversationId);
+            });
+            friendFrame.setContentPane(friendPanel);
             friendFrame.setVisible(true);
         });
 
@@ -162,6 +171,11 @@ public class ChatMainPanel extends JPanel {
         titleContainer.add(activeChatStatusLabel);
         chatHeader.add(titleContainer, BorderLayout.WEST);
 
+        reportSpamButton = Theme.createSecondaryButton("Báo cáo spam");
+        reportSpamButton.addActionListener(e -> handleReportSpam());
+        reportSpamButton.setVisible(false);
+        chatHeader.add(reportSpamButton, BorderLayout.EAST);
+
         chatPanel.add(chatHeader, BorderLayout.NORTH);
 
         // 2. Vùng hiển thị tin nhắn (CENTER)
@@ -201,13 +215,30 @@ public class ChatMainPanel extends JPanel {
 
     private void loadConversations() {
         contactListModel.clear();
-        List<DummyContact> conversations = chatService.getConversations();
+        List<DummyContact> conversations;
+        try {
+            conversations = chatService.getConversations();
+        } catch (IllegalStateException e) {
+            activeChatStatusLabel.setText("Chưa xác minh phiên đăng nhập");
+            activeChatStatusLabel.setForeground(Theme.DANGER_COLOR);
+            return;
+        }
         for (DummyContact c : conversations) {
             contactListModel.addElement(c);
         }
 
         if (!contactListModel.isEmpty()) {
             contactList.setSelectedIndex(0);
+        }
+    }
+
+    private void selectConversationById(int conversationId) {
+        for (int i = 0; i < contactListModel.getSize(); i++) {
+            if (contactListModel.getElementAt(i).conversationId() == conversationId) {
+                contactList.setSelectedIndex(i);
+                contactList.ensureIndexIsVisible(i);
+                return;
+            }
         }
     }
 
@@ -226,9 +257,25 @@ public class ChatMainPanel extends JPanel {
             activeChatStatusLabel.setForeground(Theme.TEXT_MUTED);
         }
 
+        if (reportSpamButton != null) {
+            boolean directChat = !contact.isGroup() && contact.otherUserId() > 0;
+            reportSpamButton.setVisible(directChat);
+            reportSpamButton.setEnabled(directChat);
+            reportSpamButton.setText("Báo cáo spam");
+        }
+
         // Tải danh sách bong bóng tin nhắn riêng cho cuộc trò chuyện này
         messageListContainer.removeAll();
-        List<DummyMessage> messages = chatService.getMessages(contact.conversationId());
+        List<DummyMessage> messages;
+        try {
+            messages = chatService.getMessages(contact.conversationId());
+        } catch (IllegalStateException e) {
+            activeChatStatusLabel.setText("Chưa xác minh phiên đăng nhập");
+            activeChatStatusLabel.setForeground(Theme.DANGER_COLOR);
+            messageListContainer.revalidate();
+            messageListContainer.repaint();
+            return;
+        }
         for (DummyMessage msg : messages) {
             ChatBubblePanel bubble = new ChatBubblePanel(
                     msg.senderName(),
@@ -249,14 +296,41 @@ public class ChatMainPanel extends JPanel {
         });
     }
 
+    private void handleReportSpam() {
+        DummyContact contact = currentActiveContact;
+        if (contact == null || contact.isGroup() || contact.otherUserId() <= 0) {
+            return;
+        }
+        try {
+            boolean reported = friendService.reportSpam(contact.otherUserId());
+            if (reported) {
+                reportSpamButton.setEnabled(false);
+                reportSpamButton.setText("Đã báo cáo");
+                JOptionPane.showMessageDialog(this,
+                        "Đã gửi báo cáo spam.", "Thông báo", JOptionPane.INFORMATION_MESSAGE);
+            } else {
+                JOptionPane.showMessageDialog(this,
+                        "Không thể báo cáo spam người dùng này.", "Lỗi", JOptionPane.ERROR_MESSAGE);
+            }
+        } catch (IllegalStateException e) {
+            activeChatStatusLabel.setText("Chưa xác minh phiên đăng nhập");
+            activeChatStatusLabel.setForeground(Theme.DANGER_COLOR);
+        }
+    }
+
     private void handleSendMessage() {
         String content = messageInputField.getText().trim();
         if (content.isEmpty() || currentActiveContact == null) {
             return;
         }
 
-        // Gửi qua Service để lưu vào bộ nhớ phiên của hội thoại này
-        chatService.sendMessage(currentActiveContact.conversationId(), content);
+        try {
+            chatService.sendMessage(currentActiveContact.conversationId(), content);
+        } catch (IllegalStateException e) {
+            activeChatStatusLabel.setText("Chưa xác minh phiên đăng nhập");
+            activeChatStatusLabel.setForeground(Theme.DANGER_COLOR);
+            return;
+        }
         messageInputField.setText("");
 
         // Tải lại tin nhắn của cuộc trò chuyện đang chọn

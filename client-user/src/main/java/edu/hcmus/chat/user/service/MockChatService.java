@@ -42,4 +42,9 @@ public class MockChatService implements ChatService {
     public boolean createGroup(String groupName, List<Integer> memberIds) {
         return groupName != null && !groupName.trim().isEmpty();
     }
+
+    @Override
+    public int createOrOpenDirectConversation(int otherUserId) {
+        return 1;
+    }
 }

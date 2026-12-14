@@ -1,6 +1,7 @@
 package edu.hcmus.chat.user.ui;
 
 import edu.hcmus.chat.common.ui.Theme;
+import edu.hcmus.chat.user.session.SessionContext;
 
 import javax.swing.*;
 
@@ -14,6 +15,9 @@ public class FriendManagementPanelDemo {
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> {
             Theme.install();
+            // Demo không qua màn hình đăng nhập: đặt phiên của tài khoản mẫu
+            // `nguyenvana` (user_id = 2 trong seed_data.sql) như sau đăng nhập.
+            SessionContext.signIn(2, "nguyenvana", 2L);
 
             JFrame frame = new JFrame("Demo - Quản lý bạn bè & Lời mời kết bạn (Người dùng)");
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);

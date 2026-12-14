@@ -21,6 +21,13 @@ public final class SessionPolicy {
     /** Khoảng giữa hai lần cập nhật last_seen_at. */
     public static final Duration HEARTBEAT_INTERVAL = Duration.ofSeconds(60);
 
+    /**
+     * Cửa sổ hiện diện (online): phiên chỉ được coi là đang online khi
+     * `last_seen_at` nằm trong khoảng này tính tới hiện tại. Đây là ngưỡng
+     * hiển thị trạng thái, không phải hạn hết phiên (idle vẫn là 30 phút).
+     */
+    public static final Duration PRESENCE_WINDOW = Duration.ofMinutes(3);
+
     /** Yêu cầu đặt lại mật khẩu (mật khẩu tạm đang chờ kích hoạt) sống 15 phút. */
     public static final Duration RESET_PENDING_TTL = Duration.ofMinutes(15);
 

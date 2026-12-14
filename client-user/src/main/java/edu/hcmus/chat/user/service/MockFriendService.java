@@ -41,7 +41,32 @@ public class MockFriendService implements FriendService {
     }
 
     @Override
+    public List<DummyUserData.DummyFriend> getFriends(String nameFilter) {
+        return getFriends();
+    }
+
+    @Override
+    public List<DummyUserData.DummyFriend> getOnlineFriends(String nameFilter) {
+        return getFriends();
+    }
+
+    @Override
+    public List<DummyUserData.DummyFriend> searchUsers(String query) {
+        return getFriends();
+    }
+
+    @Override
+    public List<DummyUserData.DummyFriendRequest> getFriendRequests(String nameFilter) {
+        return getFriendRequests();
+    }
+
+    @Override
     public boolean blockUser(int targetUserId) {
+        return true;
+    }
+
+    @Override
+    public boolean reportSpam(int reportedUserId) {
         return true;
     }
 }

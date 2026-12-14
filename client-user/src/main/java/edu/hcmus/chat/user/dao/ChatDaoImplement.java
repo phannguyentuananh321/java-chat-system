@@ -29,6 +29,16 @@ public class ChatDaoImplement implements ChatDao {
             'Người dùng'
         ) AS display_name,
         (c.conversation_type = 'GROUP') AS is_group,
+        CASE WHEN c.conversation_type = 'GROUP' THEN 0
+             ELSE COALESCE((
+                SELECT cm2.user_id
+                FROM conversation_members cm2
+                WHERE cm2.conversation_id = c.conversation_id
+                  AND cm2.user_id <> ?
+                  AND cm2.left_at IS NULL
+                LIMIT 1
+             ), 0)
+        END AS other_user_id,
         COALESCE((
             SELECT m.content
             FROM messages m
@@ -87,6 +97,7 @@ public class ChatDaoImplement implements ChatDao {
         try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(FIND_CONVERSATIONS_SQL)) {
             stmt.setInt(1, userId);
             stmt.setInt(2, userId);
+            stmt.setInt(3, userId);
 
             try (ResultSet rs = stmt.executeQuery()) {
                 while (rs.next()) {
@@ -97,7 +108,8 @@ public class ChatDaoImplement implements ChatDao {
                         rs.getString("last_time"),
                         rs.getBoolean("is_group"),
                         false,
-                        0
+                        0,
+                        rs.getInt("other_user_id")
                     ));
                 }
             }
@@ -143,6 +155,19 @@ public class ChatDaoImplement implements ChatDao {
         try (Connection conn = DatabaseConnection.getConnection()) {
             conn.setAutoCommit(false);
             try {
+                try (PreparedStatement membership = conn.prepareStatement(
+                        "SELECT 1 FROM conversation_members "
+                                + "WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL")) {
+                    membership.setInt(1, conversationId);
+                    membership.setInt(2, senderId);
+                    try (ResultSet rs = membership.executeQuery()) {
+                        if (!rs.next()) {
+                            conn.rollback();
+                            return false;
+                        }
+                    }
+                }
+
                 try (PreparedStatement stmt = conn.prepareStatement(INSERT_MESSAGE_SQL)) {
                     stmt.setInt(1, conversationId);
                     stmt.setInt(2, senderId);
@@ -224,6 +249,76 @@ public class ChatDaoImplement implements ChatDao {
             System.err.println("Lỗi kết nối khi tạo nhóm: " + e.getMessage());
             e.printStackTrace();
             return false;
+        }
+    }
+
+    @Override
+    public int createOrOpenDirectConversation(int userAId, int userBId) {
+        if (userAId == userBId) {
+            return 0;
+        }
+        int lowId = Math.min(userAId, userBId);
+        int highId = Math.max(userAId, userBId);
+
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                try (PreparedStatement existing = conn.prepareStatement(
+                        "SELECT COUNT(*) FROM users WHERE user_id IN (?, ?) AND deleted_at IS NULL")) {
+                    existing.setInt(1, lowId);
+                    existing.setInt(2, highId);
+                    try (ResultSet rs = existing.executeQuery()) {
+                        if (!rs.next() || rs.getInt(1) != 2) {
+                            conn.rollback();
+                            return 0;
+                        }
+                    }
+                }
+
+                // UNIQUE KEY (direct_user_low_id, direct_user_high_id) bảo đảm
+                // hai lần gọi đồng thời không tạo hai hội thoại trùng cặp.
+                // ON DUPLICATE KEY UPDATE ... LAST_INSERT_ID(conversation_id)
+                // khiến request thua đua chờ được commit của request thắng
+                // rồi nhận đúng id của hội thoại đã tồn tại, thay vì SELECT
+                // trong snapshot cũ không nhìn thấy dòng vừa tạo.
+                int conversationId;
+                try (PreparedStatement insert = conn.prepareStatement(
+                        "INSERT INTO conversations "
+                                + "(conversation_type, created_by_user_id, direct_user_low_id, direct_user_high_id) "
+                                + "VALUES ('DIRECT', ?, ?, ?) "
+                                + "ON DUPLICATE KEY UPDATE conversation_id = LAST_INSERT_ID(conversation_id)")) {
+                    insert.setInt(1, userAId);
+                    insert.setInt(2, lowId);
+                    insert.setInt(3, highId);
+                    insert.executeUpdate();
+                    try (ResultSet rs = conn.createStatement().executeQuery("SELECT LAST_INSERT_ID()")) {
+                        if (!rs.next() || rs.getLong(1) <= 0) {
+                            conn.rollback();
+                            return 0;
+                        }
+                        conversationId = rs.getInt(1);
+                    }
+                }
+
+                try (PreparedStatement member = conn.prepareStatement(
+                        "INSERT IGNORE INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, ?)")) {
+                    addMemberBatch(member, conversationId, lowId, "MEMBER");
+                    addMemberBatch(member, conversationId, highId, "MEMBER");
+                    member.executeBatch();
+                }
+
+                conn.commit();
+                return conversationId;
+            } catch (SQLException e) {
+                conn.rollback();
+                System.err.println("Lỗi mở hội thoại trực tiếp: " + e.getMessage());
+                e.printStackTrace();
+                return 0;
+            }
+        } catch (SQLException e) {
+            System.err.println("Lỗi kết nối khi mở hội thoại trực tiếp: " + e.getMessage());
+            e.printStackTrace();
+            return 0;
         }
     }
 

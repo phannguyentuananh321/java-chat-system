@@ -19,15 +19,21 @@ import java.util.List;
  */
 public class CreateGroupDialog extends JDialog {
 
-    private final ChatService chatService = UserServiceFactory.getChatService();
-    private final FriendService friendService = UserServiceFactory.getFriendService();
+    private final ChatService chatService;
+    private final FriendService friendService;
 
     private JTextField groupNameField;
     private DefaultTableModel friendsTableModel;
     private boolean groupCreated = false;
 
     public CreateGroupDialog(Frame owner) {
+        this(owner, UserServiceFactory.getChatService(), UserServiceFactory.getFriendService());
+    }
+
+    CreateGroupDialog(Frame owner, ChatService chatService, FriendService friendService) {
         super(owner, "Tạo nhóm trò chuyện mới", true);
+        this.chatService = chatService;
+        this.friendService = friendService;
         initUI();
         loadFriends();
     }
@@ -63,8 +69,26 @@ public class CreateGroupDialog extends JDialog {
         JPanel centerPanel = new JPanel(new BorderLayout(0, 8));
         centerPanel.setOpaque(false);
 
-        JLabel selectLabel = new JLabel("Chọn bạn bè tham gia (Tối thiểu 1 thành viên):");
+        JLabel selectLabel = new JLabel("Chọn người tham gia (Tối thiểu 1 thành viên):");
         selectLabel.setFont(Theme.FONT_BOLD);
+
+        JPanel searchPanel = new JPanel(new BorderLayout(8, 0));
+        searchPanel.setOpaque(false);
+        JTextField searchField = new JTextField();
+        searchField.setFont(Theme.FONT_REGULAR);
+        searchField.putClientProperty("JTextField.placeholderText",
+                "Tìm theo tên đăng nhập hoặc họ tên để thêm...");
+        JButton btnSearchAdd = Theme.createSecondaryButton("Tìm & thêm");
+        btnSearchAdd.addActionListener(e -> handleSearchAdd(searchField));
+        searchPanel.add(searchField, BorderLayout.CENTER);
+        searchPanel.add(btnSearchAdd, BorderLayout.EAST);
+
+        JPanel selectHeader = new JPanel();
+        selectHeader.setOpaque(false);
+        selectHeader.setLayout(new BoxLayout(selectHeader, BoxLayout.Y_AXIS));
+        selectHeader.add(selectLabel);
+        selectHeader.add(Box.createVerticalStrut(6));
+        selectHeader.add(searchPanel);
 
         String[] columns = {"Chọn", "ID", "Họ và tên", "Email"};
         friendsTableModel = new DefaultTableModel(columns, 0) {
@@ -86,7 +110,7 @@ public class CreateGroupDialog extends JDialog {
         table.getColumnModel().getColumn(1).setMaxWidth(60);
 
         JScrollPane scrollPane = new JScrollPane(table);
-        centerPanel.add(selectLabel, BorderLayout.NORTH);
+        centerPanel.add(selectHeader, BorderLayout.NORTH);
         centerPanel.add(scrollPane, BorderLayout.CENTER);
         add(centerPanel, BorderLayout.CENTER);
 
@@ -105,15 +129,65 @@ public class CreateGroupDialog extends JDialog {
         add(bottomPanel, BorderLayout.SOUTH);
     }
 
+    /** Đánh dấu chọn sẵn một người dùng (điểm vào từ danh sách online/tìm kiếm). */
+    public void selectUser(int userId) {
+        for (int row = 0; row < friendsTableModel.getRowCount(); row++) {
+            Object value = friendsTableModel.getValueAt(row, 1);
+            if (value instanceof Number number && number.intValue() == userId) {
+                friendsTableModel.setValueAt(Boolean.TRUE, row, 0);
+                return;
+            }
+        }
+    }
+
+    private void handleSearchAdd(JTextField searchField) {
+        try {
+            var results = friendService.searchUsers(searchField.getText());
+            if (results.isEmpty()) {
+                JOptionPane.showMessageDialog(this, "Không tìm thấy người dùng phù hợp.", "Thông báo", JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+            for (DummyUserData.DummyFriend user : results) {
+                boolean alreadyListed = false;
+                for (int row = 0; row < friendsTableModel.getRowCount(); row++) {
+                    Object value = friendsTableModel.getValueAt(row, 1);
+                    if (value instanceof Number number && number.intValue() == user.userId()) {
+                        friendsTableModel.setValueAt(Boolean.TRUE, row, 0);
+                        alreadyListed = true;
+                        break;
+                    }
+                }
+                if (!alreadyListed) {
+                    friendsTableModel.addRow(new Object[]{
+                            Boolean.TRUE,
+                            user.userId(),
+                            user.fullName(),
+                            user.email()
+                    });
+                }
+            }
+        } catch (IllegalStateException e) {
+            JOptionPane.showMessageDialog(this,
+                    "Phiên đăng nhập chưa được xác minh. Vui lòng đăng nhập lại.",
+                    "Lỗi", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
     private void loadFriends() {
         friendsTableModel.setRowCount(0);
-        for (DummyUserData.DummyFriend f : friendService.getFriends()) {
-            friendsTableModel.addRow(new Object[]{
-                    false,
-                    f.userId(),
-                    f.fullName(),
-                    f.email()
-            });
+        try {
+            for (DummyUserData.DummyFriend f : friendService.getFriends()) {
+                friendsTableModel.addRow(new Object[]{
+                        false,
+                        f.userId(),
+                        f.fullName(),
+                        f.email()
+                });
+            }
+        } catch (IllegalStateException e) {
+            JOptionPane.showMessageDialog(this,
+                    "Phiên đăng nhập chưa được xác minh. Vui lòng đăng nhập lại.",
+                    "Lỗi", JOptionPane.ERROR_MESSAGE);
         }
     }
 
@@ -138,7 +212,15 @@ public class CreateGroupDialog extends JDialog {
             return;
         }
 
-        boolean ok = chatService.createGroup(groupName, selectedUserIds);
+        boolean ok;
+        try {
+            ok = chatService.createGroup(groupName, selectedUserIds);
+        } catch (IllegalStateException e) {
+            JOptionPane.showMessageDialog(this,
+                    "Phiên đăng nhập chưa được xác minh. Vui lòng đăng nhập lại.",
+                    "Lỗi", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
         if (ok) {
             groupCreated = true;
             JOptionPane.showMessageDialog(this, "Đã tạo nhóm \"" + groupName + "\" thành công với " + selectedUserIds.size() + " thành viên!", "Thành công", JOptionPane.INFORMATION_MESSAGE);

@@ -10,4 +10,12 @@ public interface ChatDao {
     List<DummyMessage> findMessagesByConversationId(int conversationId, int userId);
     boolean insertMessage(int conversationId, int senderId, String content);
     boolean createGroupConversation(String groupName, int creatorId, List<Integer> memberIds);
+
+    /**
+     * Mở hội thoại 1-1 sẵn có giữa hai người hoặc tạo mới nếu chưa có.
+     *
+     * @return conversation_id của hội thoại, hoặc 0 nếu một trong hai tài
+     *         khoản không tồn tại/đã bị xoá hoặc hai người trùng nhau
+     */
+    int createOrOpenDirectConversation(int userAId, int userBId);
 }
