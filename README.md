@@ -96,7 +96,9 @@ Sau lệnh trên, các file JAR thực thi sẽ được tạo ra tại:
    ```bash
    mysql -u root -p chat_system < script/schema.sql
    ```
-   Các file trong `script/migrations/` chỉ dùng để nâng cấp cơ sở dữ liệu cũ (001→003), không cần chạy khi cài mới từ `schema.sql`.
+   Các file trong `script/migrations/` chỉ dùng để nâng cấp cơ sở dữ liệu cũ (001→003), không cần chạy khi cài mới từ `schema.sql`. Trên PowerShell dùng `Get-Content script\schema.sql | & "C:\xampp\mysql\bin\mysql.exe" -u root chat_system` thay cho cú pháp `<` của bash. Lưu ý chạy lại `schema.sql` sẽ xoá toàn bộ dữ liệu cũ trong các bảng ứng dụng.
+2. **Dữ liệu mẫu (tuỳ chọn):** import `script/seed_data.sql` để có ngay tài khoản demo (ví dụ `nguyenvana` / `tranthib` / `lequangc`, mật khẩu `password123`). Seed chỉ chạy một lần trên DB trống — chạy lại khi đã có dữ liệu sẽ lỗi trùng khoá. Không import seed vẫn dùng được: tự đăng ký tài khoản trong ứng dụng.
+3. **Cấu hình kết nối khác mặc định:** sao chép `config.properties.example` thành `config.properties` đặt ở thư mục làm việc khi chạy jar và sửa `db.url` / `db.username` / `db.password` — hoặc đặt biến môi trường `CHAT_DB_URL` / `CHAT_DB_USERNAME` / `CHAT_DB_PASSWORD` (biến môi trường ghi đè file). Không đặt gì thì dùng mặc định `localhost:3306`, user `root`, mật khẩu rỗng.
 
 ### 3.4. Chạy chat server realtime và client
 
@@ -125,6 +127,7 @@ Tin nhắn thời gian thực (mục 11.1) đi qua **tiến trình chat server**
 
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
+| `CHAT_DB_URL` / `CHAT_DB_USERNAME` / `CHAT_DB_PASSWORD` | file `config.properties`, rồi mặc định localhost/root/rỗng | Ghi đè cấu hình kết nối CSDL của cả server lẫn client (xem mục 3.3) |
 | `GROQ_API_KEY` | — (chưa cấu hình) | Khoá Groq cho chức năng AI (mục 11.8); trống thì hai nút AI bị vô hiệu hoá, chat vẫn bình thường |
 | `GROQ_MODEL` | `openai/gpt-oss-20b` | Model Groq thay thế khi model mặc định không khả dụng với khoá |
 | `CHAT_SERVER_HOST` / `CHAT_SERVER_PORT` | `127.0.0.1` / `19090` | Địa chỉ server chat mà client nối tới (và server nhúng lắng nghe) |
