@@ -12,10 +12,10 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Hộp thoại quản lý một nhóm chat: đổi tên, thêm thành viên theo tên đăng
- * nhập, gán/hạ quyền quản trị viên và xoá thành viên. Quyền hạn thực thi ở
- * tầng Service/DAO (chỉ admin xoá được thành viên); dialog chỉ hiển thị
- * kết quả đúng/thất bại từ service.
+ * Group-management dialog: rename, add members by username,
+ * promote/demote admins, and remove members. Authorization is enforced by the
+ * Service/DAO layer (only admins may remove members); the dialog merely shows
+ * the service's success/failure result.
  */
 public class GroupManageDialog extends JDialog {
 
@@ -226,7 +226,7 @@ public class GroupManageDialog extends JDialog {
                 "Lỗi", JOptionPane.ERROR_MESSAGE);
     }
 
-    /** Seam hiển thị thông báo để test thay dialog modal bằng bản ghi trong bộ nhớ. */
+    /** Message-display seam so tests can record instead of showing modal dialogs. */
     protected void showMessage(String message, String title, int messageType) {
         JOptionPane.showMessageDialog(this, message, title, messageType);
     }

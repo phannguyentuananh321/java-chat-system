@@ -30,14 +30,15 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Integration test realtime qua TCP socket thật: hai {@link SocketChatService}
- * kết nối tới {@link ChatSocketServer} chạy trong cùng tiến trình test
- * (cổng ephemeral), dùng chung MariaDB qua các DAO hiện có. Kiểm chứng
- * người nhận online nhận event tức thì và người nhận offline thấy tin khi
- * kết nối lại. Chỉ chạy khi {@code CHAT_IT_DB=true}.
+ * Real-TCP-socket realtime integration test: two {@link SocketChatService} clients
+ * connect to a {@link ChatSocketServer} running in the test JVM
+ * (ephemeral port), sharing MariaDB through the existing DAOs. Verifies
+ * the online recipient gets the event instantly and the offline recipient sees it on
+ * reconnecting. Runs only when {@code CHAT_IT_DB=true}.
  */
 class ChatSocketMySqlIntegrationTest {
 
@@ -69,6 +70,9 @@ class ChatSocketMySqlIntegrationTest {
             server.close();
         }
         SessionContext.signOut();
+        if (createdUserIds.isEmpty() && createdConversationIds.isEmpty()) {
+            return;
+        }
         try (Connection connection = DatabaseConnection.getConnection()) {
             for (int conversationId : createdConversationIds) {
                 execute(connection, "DELETE FROM conversations WHERE conversation_id = ?", conversationId);
@@ -105,7 +109,7 @@ class ChatSocketMySqlIntegrationTest {
             realtimeReceived.countDown();
         });
 
-        // Kích hoạt kết nối + kênh event của Bob trước khi Alice gửi.
+        // Establish Bob's connection + event channel before Alice sends.
         assertTrue(bobClient.getConversations().stream()
                 .anyMatch(c -> c.conversationId() == conversationId));
 
@@ -121,7 +125,7 @@ class ChatSocketMySqlIntegrationTest {
                 .anyMatch(m -> "hello realtime".equals(m.content())),
                 "Bob đọc được tin vừa nhận qua đường socket");
 
-        // Bob ngắt kết nối (offline); Alice gửi tiếp; Bob nối lại bằng client mới phải thấy tin cũ.
+        // Bob disconnects (offline); Alice sends more; Bob reconnecting with a new client must see it.
         bobClient.close();
         SessionContext.signIn(aliceId, usernamesById.get(aliceId), 103L);
         aliceClient.sendMessage(conversationId, "hello offline");
@@ -132,6 +136,32 @@ class ChatSocketMySqlIntegrationTest {
         assertTrue(bobReconnect.getMessages(conversationId).stream()
                 .anyMatch(m -> "hello offline".equals(m.content())),
                 "tin gửi lúc offline phải được giao khi Bob kết nối lại");
+    }
+
+    @Test
+    void socketCreateGroupHonoursExplicitEncryptionMode() {
+        int aliceId = createUser("Alice Socket Group");
+        int bobId = createUser("Bob Socket Group");
+
+        SocketChatService aliceClient = newClient();
+        clientAsAlice(aliceClient, aliceId);
+
+        assertTrue(aliceClient.createGroup("Socket plain group", List.of(bobId), false));
+        ChatDaoImplement dao = new ChatDaoImplement();
+        int plainGroupId = dao.findConversationsByUserId(
+                        aliceId, java.time.Instant.now().minus(java.time.Duration.ofMinutes(3))).stream()
+                .filter(c -> c.name().equals("Socket plain group"))
+                .findFirst().orElseThrow().conversationId();
+        createdConversationIds.add(plainGroupId);
+        assertFalse(dao.findEncryptionInfo(plainGroupId).encrypted(),
+                "plain choice over socket must persist is_encrypted=false");
+
+        assertFalse(aliceClient.createGroup("Socket encrypted group", List.of(bobId), true),
+                "both users are keyless: E2EE choice must fail instead of downgrading to plain");
+        assertTrue(dao.findConversationsByUserId(
+                        aliceId, java.time.Instant.now().minus(java.time.Duration.ofMinutes(3))).stream()
+                        .noneMatch(c -> c.name().equals("Socket encrypted group")),
+                "failed E2EE creation over socket must leave no group behind");
     }
 
     // ---------------------------------------------------------------- helpers

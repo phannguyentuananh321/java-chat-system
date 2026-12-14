@@ -51,11 +51,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Unit test AuthService với DAO giả lập trong bộ nhớ.
+ * AuthService unit test with in-memory fake DAOs.
  *
- * FakeTransactionManager snapshot dữ liệu trước mỗi transaction và khôi phục
- * khi có exception, nên các test rollback kiểm tra đúng ngữ nghĩa commit/rollback
- * mà không cần CSDL thật.
+ * FakeTransactionManager snapshots data before each transaction and restores
+ * on exception, so rollback tests verify real commit/rollback semantics
+ * without a real database.
  */
 class AuthServiceTest {
 
@@ -273,12 +273,12 @@ class AuthServiceTest {
         }
         assertFalse(service.requestPasswordReset("alice@example.com"));
 
-        // Trượt qua mốc 1 giờ của yêu cầu đầu tiên
+        // Slide past the 1-hour mark of the first request
         clock.advance(Duration.ofMinutes(60));
         assertTrue(service.requestPasswordReset("alice@example.com"));
     }
 
-    // ------------------------------------------------- kích hoạt mật khẩu tạm
+    // ------------------------------------------------- temporary-password activation
 
     @Test
     void requestResetActivationFailureKeepsOldPasswordAndOpenSession() {
@@ -343,8 +343,8 @@ class AuthServiceTest {
                     "yêu cầu đầu phải tạo pending rồi chặn ở bước gửi");
             firstTemporaryPassword = emailSender.sentPasswords.get(0);
 
-            // Qua cooldown 60 giây: yêu cầu thứ hai tạo pending mới, vô hiệu
-            // hoá pending đầu và kích hoạt ngay (sender chỉ chặn lần gọi đầu).
+            // Past the 60-second cooldown: a second request creates a new pending one, invalidating
+            // the first and activating immediately (the sender blocks only the first call).
             clock.advance(Duration.ofSeconds(61));
             assertTrue(service.requestPasswordReset("alice@example.com"));
             String secondTemporaryPassword = emailSender.sentPasswords.get(1);
@@ -657,7 +657,7 @@ class AuthServiceTest {
         assertEquals(SessionValidationResult.EXPIRED, service.touchSession());
     }
 
-    // ------------------------------------------- heartbeat / phiên bị thay thế
+    // ------------------------------------------- heartbeat / superseded sessions
 
     @Test
     void staleSessionIdIsSupersededWithoutTouchingNewSession() {
@@ -742,7 +742,7 @@ class AuthServiceTest {
         final Map<Long, FakeSession> sessions = new LinkedHashMap<>();
         final Map<Long, FakePendingRequest> pendingRequests = new LinkedHashMap<>();
 
-        // công tắc lỗi dùng cho test, không nằm trong snapshot
+        // fault switches used by tests only, kept out of snapshots
         boolean failNextPasswordUpdate;
         boolean failNextCloseSessions;
         boolean failNextCloseSession;
@@ -895,7 +895,7 @@ class AuthServiceTest {
         }
 
         @Override
-        public int updateProfile(Connection connection, int userId, String fullName, String address,
+        public int updateProfile(Connection connection, int userId, String fullName, String email, String address,
                                  LocalDate dateOfBirth, GenderType gender, int expectedVersion) {
             throw new UnsupportedOperationException("AuthServiceTest không kiểm thử hồ sơ");
         }
@@ -1143,8 +1143,8 @@ class AuthServiceTest {
         }
 
         /**
-         * synchronized mô phỏng khoá dòng của CSDL: hai transaction cùng người dùng
-         * được thực thi tuần tự, nên test đồng thời vẫn có kết quả xác định.
+         * synchronized simulates database row locking: two same-user transactions
+         * run serially, so concurrent tests stay deterministic.
          */
         @Override
         public synchronized <T> T inTransaction(TransactionWork<T> work) {

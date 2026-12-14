@@ -4,11 +4,11 @@ import java.time.Instant;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Ghi nhận thời điểm người dùng thao tác gần nhất trong cửa sổ ứng dụng.
+ * Records when the user last interacted inside the application window.
  *
- * <p>Chỉ nhận sự kiện AWT của chính ứng dụng (xem
- * {@link SessionMonitor#registerWindow(java.awt.Window)}), không tính hoạt
- * động của tiến trình/ứng dụng khác. Lớp này không phụ thuộc Swing nên dễ test.</p>
+ * <p>Only receives this application's own AWT events (see
+ * {@link SessionMonitor#registerWindow(java.awt.Window)}); activity from other
+ * processes/apps never counts. This class is Swing-free for easy testing.</p>
  */
 public final class SessionActivityTracker {
 
@@ -20,7 +20,7 @@ public final class SessionActivityTracker {
     }
 
     /**
-     * @return true nếu có hoạt động <b>sau</b> mốc {@code threshold}
+     * @return true if there was activity <b>after</b> the {@code threshold} instant
      */
     public boolean hasActivitySince(Instant threshold) {
         Instant last = lastActivityAt.get();

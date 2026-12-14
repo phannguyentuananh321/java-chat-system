@@ -5,19 +5,19 @@ import java.time.Instant;
 import java.util.Objects;
 
 /**
- * Theo dõi khoảng thời gian liên tục không xác minh được phiên.
+ * Tracks how long the session has continuously failed verification.
  *
- * <p>Không đếm số lần thất bại: mất mạng chập chờn trong vài giây và mất mạng
- * 5 phút phải được đối xử khác nhau. Đồng hồ được truyền vào để test tất định.</p>
+ * <p>It does not count failures: a few seconds of flaky network and a 5-minute
+ * outage must be treated differently. The clock is injected for deterministic tests.</p>
  */
 public final class SessionVerificationFailureTracker {
 
     private Instant firstFailureAt;
 
     /**
-     * Ghi nhận một lần không xác minh được.
+     * Records one unverifiable attempt.
      *
-     * @return true khi đã vượt quá thời gian chờ cho phép
+     * @return true when the allowed grace period has been exceeded
      */
     public synchronized boolean recordFailure(Instant now, Duration grace) {
         Objects.requireNonNull(now, "now");

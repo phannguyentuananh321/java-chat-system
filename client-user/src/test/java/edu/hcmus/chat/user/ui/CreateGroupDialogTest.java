@@ -17,13 +17,14 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /**
- * Kiểm thử CreateGroupDialog với service giả lập: chọn sẵn một người và
- * tìm-thêm người ngoài danh sách bạn bè đều phải đánh dấu đúng dòng trong
- * bảng thành viên.
+ * Tests CreateGroupDialog with fake services: preselecting one user and
+ * search-adding a non-friend must both check the right row in
+ * the member table.
  */
 class CreateGroupDialogTest {
 
@@ -74,6 +75,20 @@ class CreateGroupDialogTest {
         assertTrue(foundCheckedDave, "người ngoài danh sách bạn bè tìm được phải xuất hiện và được chọn sẵn");
     }
 
+    @Test
+    void encryptionModeDefaultsToE2eeAndPlainRadioCanBeSelected() throws Exception {
+        dialog = callOnEdt(() -> new CreateGroupDialog(null, new FakeChatService(), friendService));
+
+        assertTrue(callOnEdt(dialog::isEncryptedGroupSelected),
+                "E2EE must be the default choice when creating a group");
+
+        JRadioButton plainRadio = callOnEdt(() -> findRadioByTextPrefix(
+                dialog.getContentPane(), "Nhóm thông thường"));
+        runOnEdt(plainRadio::doClick);
+        assertFalse(callOnEdt(dialog::isEncryptedGroupSelected),
+                "selecting the plain radio must switch the creation mode");
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private static <T> T callOnEdt(Callable<T> task) throws Exception {
@@ -121,6 +136,22 @@ class CreateGroupDialogTest {
         if (root instanceof Container container) {
             for (Component child : container.getComponents()) {
                 JButton found = findButton(child, text);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static JRadioButton findRadioByTextPrefix(Component root, String prefix) {
+        if (root instanceof JRadioButton radio && radio.getText() != null
+                && radio.getText().startsWith(prefix)) {
+            return radio;
+        }
+        if (root instanceof Container container) {
+            for (Component child : container.getComponents()) {
+                JRadioButton found = findRadioByTextPrefix(child, prefix);
                 if (found != null) {
                     return found;
                 }
@@ -230,7 +261,7 @@ class CreateGroupDialogTest {
         }
 
         @Override
-        public boolean createGroup(String groupName, List<Integer> memberIds) {
+        public boolean createGroup(String groupName, List<Integer> memberIds, boolean encryptedGroup) {
             return true;
         }
 

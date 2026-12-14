@@ -95,24 +95,28 @@ public class UserDaoImplement implements UserDao {
     }
 
     @Override
-    public int updateProfile(Connection connection, int userId, String fullName, String address,
+    public int updateProfile(Connection connection, int userId, String fullName, String email, String address,
                              LocalDate dateOfBirth, GenderType gender, int expectedVersion) {
-        String sql = "UPDATE users SET full_name = ?, address = ?, date_of_birth = ?, gender = ?, "
+        String sql = "UPDATE users SET full_name = ?, email = ?, address = ?, date_of_birth = ?, gender = ?, "
                 + "version = version + 1 "
                 + "WHERE user_id = ? AND version = ? AND deleted_at IS NULL";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, fullName);
-            statement.setString(2, address);
-            setDate(statement, 3, dateOfBirth);
+            statement.setString(2, email);
+            statement.setString(3, address);
+            setDate(statement, 4, dateOfBirth);
             if (gender == null) {
-                statement.setNull(4, Types.VARCHAR);
+                statement.setNull(5, Types.VARCHAR);
             } else {
-                statement.setString(4, gender.name());
+                statement.setString(5, gender.name());
             }
-            statement.setInt(5, userId);
-            statement.setInt(6, expectedVersion);
+            statement.setInt(6, userId);
+            statement.setInt(7, expectedVersion);
             return statement.executeUpdate();
         } catch (SQLException e) {
+            if (isUniqueViolation(e)) {
+                throw new DuplicateKeyException("Email đã được sử dụng bởi tài khoản khác", e);
+            }
             throw new DataAccessException("Lỗi cập nhật hồ sơ người dùng", e);
         }
     }

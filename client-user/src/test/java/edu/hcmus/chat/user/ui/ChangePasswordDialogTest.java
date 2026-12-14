@@ -22,10 +22,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /**
- * Kiểm thử validate sớm của ChangePasswordDialog bằng chính sách dùng chung:
- * mật khẩu mới vượt 72 byte UTF-8 (giới hạn BCrypt) hoặc chưa đủ 8 Unicode
- * code points phải bị chặn ở UI với thông báo đúng ngữ cảnh, không gọi
- * Service và không mất dữ liệu đã nhập.
+ * Tests ChangePasswordDialog early validation with the shared policy:
+ * a new password over 72 UTF-8 bytes (BCrypt limit) or under 8 Unicode code points
+ * code points must be rejected at the UI with a contextual message, never calling
+ * the Service, and without losing entered data.
  */
 class ChangePasswordDialogTest {
 
@@ -82,7 +82,7 @@ class ChangePasswordDialogTest {
         JLabel statusLabel = field(dialog, "statusLabel");
         JButton saveButton = field(dialog, "saveButton");
 
-        // 7 emoji: String.length() = 14 nhưng chỉ có 7 Unicode code points.
+        // 7 emoji: String.length() = 14 but only 7 Unicode code points.
         String sevenEmoji = "😀".repeat(7);
         runOnEdt(() -> {
             oldField.setText("oldPassword123");

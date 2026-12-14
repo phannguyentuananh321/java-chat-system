@@ -1,14 +1,18 @@
 package edu.hcmus.chat.user.dao;
 
 /**
- * Vi phạm ràng buộc UNIQUE (username hoặc email).
+ * UNIQUE constraint violation (username or email).
  *
- * <p>Tầng dịch vụ dựa vào exception này thay vì kiểm tra trước rồi mới ghi,
- * nhờ đó hai yêu cầu đồng thời cùng email vẫn chỉ một bản ghi được tạo.</p>
+ * <p>The service layer relies on this exception instead of checking first then writing,
+ * so two concurrent requests with the same email still create a single record.</p>
  */
 public class DuplicateKeyException extends DataAccessException {
 
     public DuplicateKeyException(String message, Throwable cause) {
         super(message, cause);
+    }
+
+    public DuplicateKeyException(String message) {
+        super(message);
     }
 }

@@ -5,6 +5,7 @@ import edu.hcmus.chat.common.ui.Theme;
 import edu.hcmus.chat.user.model.UserProfile;
 import edu.hcmus.chat.user.service.ProfileUpdateResult;
 import edu.hcmus.chat.user.service.UserProfileService;
+import edu.hcmus.chat.user.validation.InputValidator;
 import edu.hcmus.chat.user.service.UserServiceFactory;
 
 import javax.swing.*;
@@ -16,11 +17,11 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Hộp thoại xem/sửa hồ sơ của người đang đăng nhập.
+ * Dialog to view/edit the signed-in user's profile.
  *
- * <p>Email là read-only ở Phase 1. Mọi thao tác CSDL chạy qua {@link AsyncUi}
- * để không chặn EDT. Mỗi lần lưu đều gửi kèm {@code expectedVersion}; nếu thiết
- * bị khác đã sửa trước đó, dialog báo dữ liệu đã cũ và tải lại thay vì ghi đè.</p>
+ * <p>Email can be edited but must stay unique across accounts. All database work runs through {@link AsyncUi}
+ * so the EDT never blocks. Every save sends {@code expectedVersion}; if
+ * another device saved first, the dialog reports stale data and reloads instead of overwriting.</p>
  */
 public class ProfileDialog extends JDialog {
 
@@ -75,7 +76,7 @@ public class ProfileDialog extends JDialog {
 
         int row = 0;
         row = addRow(form, constraints, row, "Tên đăng nhập", readOnlyField(usernameField));
-        row = addRow(form, constraints, row, "Email (không sửa được)", readOnlyField(emailField));
+        row = addRow(form, constraints, row, "Email", emailField);
         row = addRow(form, constraints, row, "Họ và tên", fullNameField);
         row = addRow(form, constraints, row, "Địa chỉ", addressField);
         row = addRow(form, constraints, row, "Ngày sinh (yyyy-MM-dd)", dateOfBirthField);
@@ -155,6 +156,7 @@ public class ProfileDialog extends JDialog {
         expectedVersion = profile.version();
         loaded = true;
         fullNameField.setEnabled(true);
+        emailField.setEnabled(true);
         addressField.setEnabled(true);
         dateOfBirthField.setEnabled(true);
         genderCombo.setEnabled(true);
@@ -169,6 +171,11 @@ public class ProfileDialog extends JDialog {
         String fullName = fullNameField.getText();
         if (fullName == null || fullName.trim().isEmpty()) {
             setStatus("Họ và tên không được để trống.", Theme.DANGER_COLOR);
+            return;
+        }
+        String email = emailField.getText();
+        if (!InputValidator.isValidEmail(email == null ? "" : email.trim())) {
+            setStatus("Email không hợp lệ.", Theme.DANGER_COLOR);
             return;
         }
 
@@ -191,7 +198,7 @@ public class ProfileDialog extends JDialog {
 
         setBusy(true, "Đang lưu...", Theme.TEXT_MUTED);
         AsyncUi.runAsync(
-                () -> profileService.updateCurrentProfile(versionAtSave, fullName, address, dateOfBirth, gender),
+                () -> profileService.updateCurrentProfile(versionAtSave, fullName, email, address, dateOfBirth, gender),
                 result -> handleSaveResult(result),
                 error -> {
                     logFailure("Không lưu được hồ sơ", error);
@@ -202,8 +209,8 @@ public class ProfileDialog extends JDialog {
     private void handleSaveResult(ProfileUpdateResult result) {
         switch (result) {
             case SUCCESS -> {
-                // Có thể là no-op (không tăng version) hoặc ghi thật (tăng 1),
-                // nên đọc lại để lấy version chính xác thay vì tự đoán.
+                // Could be a no-op (version unchanged) or a real write (version +1),
+                // so re-read to obtain the exact version instead of guessing.
                 setBusy(false, "Đã lưu hồ sơ.", Theme.SUCCESS_COLOR);
                 reloadAfterWrite(true);
             }
@@ -220,6 +227,7 @@ public class ProfileDialog extends JDialog {
                 disableSaving();
             }
             case INVALID_INPUT -> setBusy(false, "Dữ liệu không hợp lệ. Vui lòng kiểm tra lại.", Theme.DANGER_COLOR);
+            case EMAIL_EXISTS -> setBusy(false, "Email đã được sử dụng bởi tài khoản khác.", Theme.DANGER_COLOR);
             case DB_ERROR -> setBusy(false, "Không lưu được do lỗi CSDL. Vui lòng thử lại.", Theme.DANGER_COLOR);
         }
     }

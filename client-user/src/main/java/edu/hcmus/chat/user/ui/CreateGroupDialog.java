@@ -13,9 +13,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Hộp thoại Modal: Tạo nhóm chat mới.
- * Yêu cầu: Nhập tên nhóm và chọn tối thiểu 1 người bạn tham gia nhóm (Yêu cầu User 12a).
- * Người phụ trách: Thành viên B (Người dùng).
+ * Modal dialog: create a new group chat.
+ * Requirement: enter a group name and select at least 1 participant (User requirement 12a).
+ * Owner: Member B (User subsystem).
  */
 public class CreateGroupDialog extends JDialog {
 
@@ -23,6 +23,7 @@ public class CreateGroupDialog extends JDialog {
     private final FriendService friendService;
 
     private JTextField groupNameField;
+    private JRadioButton encryptedModeRadio;
     private DefaultTableModel friendsTableModel;
     private boolean groupCreated = false;
 
@@ -42,14 +43,19 @@ public class CreateGroupDialog extends JDialog {
         return groupCreated;
     }
 
+    /** True when the user chose an end-to-end encrypted group (the default). */
+    boolean isEncryptedGroupSelected() {
+        return encryptedModeRadio != null && encryptedModeRadio.isSelected();
+    }
+
     private void initUI() {
-        setSize(480, 520);
+        setSize(480, 580);
         setLocationRelativeTo(getOwner());
         setLayout(new BorderLayout(15, 15));
         getContentPane().setBackground(Theme.BG_SURFACE);
         ((JPanel) getContentPane()).setBorder(new EmptyBorder(20, 20, 20, 20));
 
-        // 1. Header & Tên nhóm
+        // 1. Header & group name
         JPanel topPanel = new JPanel(new BorderLayout(0, 10));
         topPanel.setOpaque(false);
 
@@ -62,10 +68,37 @@ public class CreateGroupDialog extends JDialog {
         groupNameField.putClientProperty("JTextField.placeholderText", "Nhập tên nhóm trò chuyện...");
 
         topPanel.add(titleLabel, BorderLayout.NORTH);
-        topPanel.add(groupNameField, BorderLayout.SOUTH);
+
+        JPanel nameAndModePanel = new JPanel();
+        nameAndModePanel.setOpaque(false);
+        nameAndModePanel.setLayout(new BoxLayout(nameAndModePanel, BoxLayout.Y_AXIS));
+        nameAndModePanel.add(groupNameField);
+        nameAndModePanel.add(Box.createVerticalStrut(10));
+
+        JLabel modeLabel = new JLabel("Chế độ mã hoá:");
+        modeLabel.setFont(Theme.FONT_BOLD);
+        nameAndModePanel.add(modeLabel);
+        nameAndModePanel.add(Box.createVerticalStrut(4));
+
+        encryptedModeRadio = new JRadioButton(
+                "Nhóm mã hoá đầu cuối (E2EE) — mã hoá trên thiết bị; không dùng được AI");
+        encryptedModeRadio.setFont(Theme.FONT_REGULAR);
+        encryptedModeRadio.setOpaque(false);
+        JRadioButton plainModeRadio = new JRadioButton(
+                "Nhóm thông thường — server có thể đọc nội dung tin nhắn; dùng được AI");
+        plainModeRadio.setFont(Theme.FONT_REGULAR);
+        plainModeRadio.setOpaque(false);
+        ButtonGroup modeGroup = new ButtonGroup();
+        modeGroup.add(encryptedModeRadio);
+        modeGroup.add(plainModeRadio);
+        encryptedModeRadio.setSelected(true);
+        nameAndModePanel.add(encryptedModeRadio);
+        nameAndModePanel.add(plainModeRadio);
+
+        topPanel.add(nameAndModePanel, BorderLayout.SOUTH);
         add(topPanel, BorderLayout.NORTH);
 
-        // 2. Danh sách bạn bè kèm Checkbox để tick chọn
+        // 2. Member list with checkboxes (friends preloaded; search adds anyone)
         JPanel centerPanel = new JPanel(new BorderLayout(0, 8));
         centerPanel.setOpaque(false);
 
@@ -99,7 +132,7 @@ public class CreateGroupDialog extends JDialog {
 
             @Override
             public boolean isCellEditable(int row, int column) {
-                return column == 0; // Chỉ cho phép click checkbox ở cột 0
+                return column == 0; // Only column 0's checkbox is clickable
             }
         };
 
@@ -114,7 +147,7 @@ public class CreateGroupDialog extends JDialog {
         centerPanel.add(scrollPane, BorderLayout.CENTER);
         add(centerPanel, BorderLayout.CENTER);
 
-        // 3. Nút hành động
+        // 3. Action buttons
         JPanel bottomPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
         bottomPanel.setOpaque(false);
 
@@ -129,7 +162,7 @@ public class CreateGroupDialog extends JDialog {
         add(bottomPanel, BorderLayout.SOUTH);
     }
 
-    /** Đánh dấu chọn sẵn một người dùng (điểm vào từ danh sách online/tìm kiếm). */
+    /** Pre-checks one user (entry point from the online list / search results). */
     public void selectUser(int userId) {
         for (int row = 0; row < friendsTableModel.getRowCount(); row++) {
             Object value = friendsTableModel.getValueAt(row, 1);
@@ -214,7 +247,7 @@ public class CreateGroupDialog extends JDialog {
 
         boolean ok;
         try {
-            ok = chatService.createGroup(groupName, selectedUserIds);
+            ok = chatService.createGroup(groupName, selectedUserIds, isEncryptedGroupSelected());
         } catch (IllegalStateException e) {
             JOptionPane.showMessageDialog(this,
                     "Phiên đăng nhập chưa được xác minh. Vui lòng đăng nhập lại.",
@@ -227,7 +260,7 @@ public class CreateGroupDialog extends JDialog {
             dispose();
         }
         else {
-            JOptionPane.showMessageDialog(this, "Tạo nhóm thất bại.\n- Tên nhóm không được rỗng và tối đa 100 ký tự.\n- Cần chọn ít nhất 1 người bạn.\n- Kiểm tra kết nối CSDL.", "Lỗi", JOptionPane.ERROR_MESSAGE);
+            JOptionPane.showMessageDialog(this, "Tạo nhóm thất bại.\n- Tên nhóm không được rỗng và tối đa 100 ký tự.\n- Cần chọn ít nhất 1 người bạn.\n- Nhóm mã hoá yêu cầu mọi thành viên đã có khoá công khai (đã đăng nhập ít nhất một lần); nhóm sẽ không bị hạ cấp xuống bản thường.\n- Kiểm tra kết nối CSDL.", "Lỗi", JOptionPane.ERROR_MESSAGE);
         }
     }
 }

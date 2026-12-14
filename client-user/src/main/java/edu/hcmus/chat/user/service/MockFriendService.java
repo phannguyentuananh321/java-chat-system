@@ -6,7 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Hiện thực FriendService dùng dữ liệu mẫu cho Phiên bản 1.
+ * Sample-data FriendService implementation for Version 1.
  */
 public class MockFriendService implements FriendService {
 

@@ -31,14 +31,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /**
- * Kiểm thử AuthFrame chạy các thao tác xác thực trên luồng nền qua AsyncUi:
- * service không chạy trên EDT, nút bị khoá/chống submit trùng trong lúc chạy,
- * callback hiển thị thông báo ở EDT, nút luôn được khôi phục, dữ liệu form
- * không bị mất khi thất bại, và lỗi hệ thống không lộ chi tiết nội bộ.
+ * Tests AuthFrame running authentication operations on background threads via AsyncUi:
+ * the service never runs on the EDT, buttons lock/reject duplicate submits while running,
+ * callbacks show messages on the EDT, buttons always recover, form data
+ * is never lost on failure, and system errors leak no internal details.
  *
- * <p>Dialog thật (modal) được thay bằng {@link RecordingAuthFrame} để không
- * chặn EDT khi test; các lần đọc trạng thái nút đều qua EDT (queue FIFO) nên
- * không phụ thuộc timing như race đã gặp ở SessionMonitorTest.</p>
+ * <p>Real modal dialogs are replaced by {@link RecordingAuthFrame} so tests never
+ * block the EDT; button-state reads all go through the EDT (FIFO queue), so
+ * nothing depends on timing like the race seen in SessionMonitorTest.</p>
  */
 class AuthFrameTest {
 
@@ -252,7 +252,7 @@ class AuthFrameTest {
             runOnEdt(loginButton::doClick);
             assertTrue(authService.loginEntered.await(10, TimeUnit.SECONDS));
 
-            // Điều hướng vẫn hoạt động trong lúc login đang chạy nền.
+            // Navigation still works while login runs in the background.
             runOnEdt(goRegisterButton::doClick);
             assertCurrentCard(AuthFrame.CARD_REGISTER);
             runOnEdt(() -> registerUsernameField.setText("bob-reg"));
@@ -589,7 +589,7 @@ class AuthFrameTest {
             assertTrue(authService.logoutEntered.await(10, TimeUnit.SECONDS),
                     "cleanup phải bắt đầu với sessionId đã capture (1001)");
 
-            // Phiên mới xuất hiện trong lúc cleanup đang chạy nền.
+            // A newer session appears while cleanup runs in the background.
             SessionContext.signIn(7, "alice", 2002L);
             authService.logoutRelease.countDown();
 
@@ -657,7 +657,7 @@ class AuthFrameTest {
             assertCurrentCard(AuthFrame.CARD_REGISTER);
             assertTrue(callOnEdt(loginButton::isEnabled));
 
-            // Sau khi request trước kết thúc, submit thao tác mới hoạt động bình thường.
+            // After the previous request finishes, submitting a new operation works normally.
             runOnEdt(() -> {
                 registerUsernameField.setText("bob_reg");
                 findTextField(frame, "Họ và tên").setText("Bob Reg");
@@ -865,9 +865,9 @@ class AuthFrameTest {
     }
 
     /**
-     * Chờ callback nền cất thông điệp vào pending. Mỗi lần kiểm tra đều chạy
-     * trên EDT (queue FIFO sau done()), nên khi thấy pending thì callback đã
-     * xử lý xong — không dựa vào sleep đơn thuần.
+     * Waits for the background callback to stash the message as pending. Each check runs
+     * on the EDT (FIFO queue behind done()), so seeing pending means the callback
+     * has finished — no reliance on sleeps alone.
      */
     private void waitForMessageCount(int expected) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
@@ -954,7 +954,7 @@ class AuthFrameTest {
                 .orElseThrow(() -> new AssertionError("Không tìm thấy field: " + placeholder));
     }
 
-    /** Thứ tự duyệt component: mật khẩu đăng nhập, đăng ký, xác nhận đăng ký, mật khẩu mới, xác nhận mật khẩu mới. */
+    /** Component traversal order: login password, register password, register confirmation, new password, new-password confirmation. */
     private static JPasswordField findPasswordField(RecordingAuthFrame target, int index) {
         List<JPasswordField> fields = collect(target.getContentPane()).stream()
                 .filter(JPasswordField.class::isInstance)
@@ -1034,7 +1034,7 @@ class AuthFrameTest {
             loginUsername.set(username);
             loginOnEdt.set(SwingUtilities.isEventDispatchThread());
             if (simulateSession) {
-                // Mô phỏng AuthServiceImpl: tạo phiên và đặt vào SessionContext trước khi trả lời.
+                // Mirrors AuthServiceImpl: creates the session and sets SessionContext before returning.
                 SessionContext.signIn(7, username, sessionIdOnLogin);
             }
             awaitRelease(loginEntered, loginRelease);
@@ -1088,13 +1088,13 @@ class AuthFrameTest {
             logoutCalls.incrementAndGet();
             revokedSessions.add(sessionId);
             if (logoutRelease == null) {
-                // Giống AuthServiceImpl: chỉ đăng xuất cục bộ nếu vẫn là phiên hiện tại.
+                // Like AuthServiceImpl: signs out locally only if still the current session.
                 if (SessionContext.currentSessionId() == sessionId) {
                     SessionContext.signOut();
                 }
                 logoutLatch.countDown();
             } else {
-                // Nhánh dùng để chặn cleanup giữa chừng trong test race với phiên mới.
+                // Branch used to pause cleanup mid-flight in the race test with a new session.
                 if (logoutEntered != null) {
                     logoutEntered.countDown();
                 }

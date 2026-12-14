@@ -6,10 +6,10 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Giữ khoá riêng của người dùng đã đăng nhập và các khoá nhóm đã giải bọc
- * **chỉ trong bộ nhớ của tiến trình**; không ghi xuống DB hay `SessionContext`.
- * Được nạp lúc đăng nhập thành công (giải mã private key bằng mật khẩu) và
- * xoá khi đăng xuất hoặc đổi mật khẩu.
+ * Holds the signed-in user's private key and unwrapped group keys
+ * **in process memory only**; never written to DB or `SessionContext`.
+ * Loaded on successful login (decrypting the private key with the password) and
+ * cleared on logout or password change.
  */
 public final class UserKeyHolder {
 

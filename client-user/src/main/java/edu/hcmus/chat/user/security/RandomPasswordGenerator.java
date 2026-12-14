@@ -3,12 +3,12 @@ package edu.hcmus.chat.user.security;
 import java.security.SecureRandom;
 
 /**
- * Sinh mật khẩu tạm thời ngẫu nhiên cho luồng khởi tạo lại mật khẩu.
+ * Generates a random temporary password for the password-reset flow.
  *
- * <p>Dùng {@link SecureRandom} với bảng chữ không chứa ký tự dễ nhầm
- * (0/O/1/I/l/o) để người dùng nhập lại từ email chính xác và luôn thỏa
- * {@code PasswordPolicy} (16 ký tự ASCII). Giá trị sinh ra chỉ được dùng
- * để băm lưu DB và gửi qua email; lớp này không ghi log.</p>
+ * <p>Uses {@link SecureRandom} with an alphabet free of ambiguous characters
+ * (0/O/1/I/l/o) so users can retype it from email accurately; always satisfies
+ * {@code PasswordPolicy} (16 ASCII characters). The generated value is only used
+ * to hash for database storage and to email; this class never logs it.</p>
  */
 public final class RandomPasswordGenerator {
 

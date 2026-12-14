@@ -5,7 +5,7 @@ import edu.hcmus.chat.user.ui.DummyUserData;
 import java.util.List;
 
 /**
- * Hợp đồng dịch vụ hội thoại và tin nhắn cho Phân hệ Người dùng.
+ * Conversation and messaging service contract for the User subsystem.
  */
 public interface ChatService {
 
@@ -15,27 +15,36 @@ public interface ChatService {
 
     void sendMessage(int conversationId, String content);
 
-    boolean createGroup(String groupName, List<Integer> memberIds);
+    /**
+     * Creates a group in the mode the user explicitly chose at creation time.
+     * The mode is persisted as group metadata and never changes afterwards:
+     * an E2EE choice fails outright when any member has no public key (no
+     * silent downgrade to plaintext), a plain choice always stays plain.
+     *
+     * @param encryptedGroup true for end-to-end encrypted, false for plain
+     *                       (server-readable) group chat
+     */
+    boolean createGroup(String groupName, List<Integer> memberIds, boolean encryptedGroup);
 
     /**
-     * Mở (hoặc tạo mới nếu chưa có) hội thoại 1-1 với người còn lại.
+     * Opens (or creates if needed) the 1-1 conversation with the other user.
      *
-     * @return conversation_id, hoặc 0 nếu người còn lại không tồn tại/đã bị
-     *         xoá hoặc trùng với tài khoản hiện tại
-     * @throws IllegalStateException nếu phiên đăng nhập chưa được xác minh
+     * @return the conversation_id, or 0 if the other account does not exist/was
+     *         deleted, or is the current account itself
+     * @throws IllegalStateException if the login session is unverified
      */
     int createOrOpenDirectConversation(int otherUserId);
 
-    /** Xoá toàn bộ lịch sử hiển thị của hội thoại đối với người dùng hiện tại. */
+    /** Clears the conversation's visible history for the current user. */
     boolean clearHistory(int conversationId);
 
-    /** Xoá các tin nhắn được chọn khỏi tầm nhìn của người dùng hiện tại. */
+    /** Deletes the selected messages from the current user's view. */
     boolean deleteMessages(int conversationId, List<Long> messageIds);
 
     /**
-     * Tìm chuỗi trong các tin nhắn người dùng hiện tại nhìn thấy được.
+     * Searches messages visible to the current user for a substring.
      *
-     * @param conversationId null để tìm trên tất cả hội thoại
+     * @param conversationId null to search across all conversations
      */
     List<MessageSearchHit> searchMessages(String query, Integer conversationId);
 

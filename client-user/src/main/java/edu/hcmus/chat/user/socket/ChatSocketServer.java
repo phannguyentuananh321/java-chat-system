@@ -21,14 +21,14 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Máy chủ chat trên nền AP-Protocol (devkit trong `common`, dùng nguyên
- * trạng không sửa): mỗi client kết nối một cổng TCP cho request/response
- * và một kênh event riêng để nhận tin nhắn tức thì từ máy chủ.
+ * Chat server on AP-Protocol (the `common` devkit, used as-is
+ * without modification): each client holds one TCP port for request/response
+ * and a separate event channel for instant server pushes.
  *
- * <p>Xác thực gắn với kết nối: client gửi {@code /chat/login} với userId
- * của phiên đã đăng nhập ở tầng UI; các handler chỉ tin userId đã bind
- * trong {@link ApSession}, không tin trường userId do client tự khai báo
- * trong body của từng request.</p>
+ * <p>Connection-bound authentication: the client sends {@code /chat/login} with the userId
+ * of its UI login session; handlers only trust the userId bound
+ * in {@link ApSession}, never a client-claimed userId field
+ * in each request body.</p>
  */
 public class ChatSocketServer implements AutoCloseable {
 
@@ -50,7 +50,7 @@ public class ChatSocketServer implements AutoCloseable {
     }
 
     public record CreateGroupBody(String groupName, int creatorId, List<Integer> memberIds,
-                                  java.util.Map<Integer, String> wrappedKeys) {
+                                  java.util.Map<Integer, String> wrappedKeys, boolean encrypted) {
     }
 
     public record RenameGroupBody(int conversationId, int actorId, String newTitle) {
@@ -114,10 +114,10 @@ public class ChatSocketServer implements AutoCloseable {
         this.userDao = Objects.requireNonNull(userDao, "userDao");
         ApDispatcher dispatcher = new ApDispatcher();
         dispatcher.send("/chat/login", LoginBody.class, (ctx, body) -> {
-            // Xác minh phía server bằng chính DB: tra tài khoản theo username,
-            // đối chiếu BCrypt và trạng thái ACTIVE. userId trong body chỉ là
-            // lời khai của client để đối chiếu, identity bind vào kết nối là
-            // userId của bản ghi đã xác minh chứ không phải giá trị tự khai.
+            // Verify server-side against the DB itself: look up by username,
+            // compare BCrypt and ACTIVE status. The body userId is only a claim to cross-check;
+            // the connection binds to the verified record's userId, not to the claimed value.
+            // (continued: identity bound to the connection is the verified record's userId.)
             String username = body.username() == null ? "" : body.username().trim();
             User user = userDao.findByUsername(username)
                     .orElseThrow(() -> ApException.unauthorized("Thông tin đăng nhập không hợp lệ"));
@@ -132,7 +132,8 @@ public class ChatSocketServer implements AutoCloseable {
         });
         dispatcher.send("/chat/conversations", UserBody.class, (ctx, body) -> {
             requireBoundUser(ctx, body.userId());
-            return new ConversationsResponse(chatDao.findConversationsByUserId(body.userId()));
+            return new ConversationsResponse(chatDao.findConversationsByUserId(body.userId(),
+                    java.time.Instant.now().minus(edu.hcmus.chat.user.session.SessionPolicy.PRESENCE_WINDOW)));
         });
         dispatcher.send("/chat/history", HistoryBody.class, (ctx, body) -> {
             requireBoundUser(ctx, body.userId());
@@ -156,7 +157,13 @@ public class ChatSocketServer implements AutoCloseable {
         });
         dispatcher.send("/chat/createGroup", CreateGroupBody.class, (ctx, body) -> {
             requireBoundUser(ctx, body.creatorId());
-            if (body.wrappedKeys() != null && !body.wrappedKeys().isEmpty()) {
+            if (body.encrypted()) {
+                // Server-side mirror of the client rule: an E2EE group is
+                // created only with wrapped keys for its members, and is
+                // never silently downgraded to a plain group.
+                if (body.wrappedKeys() == null || body.wrappedKeys().isEmpty()) {
+                    return false;
+                }
                 return chatDao.createEncryptedGroupConversation(
                         body.groupName(), body.creatorId(), body.memberIds(), body.wrappedKeys());
             }
@@ -194,7 +201,7 @@ public class ChatSocketServer implements AutoCloseable {
         });
         dispatcher.send("/chat/search", SearchBody.class, (ctx, body) -> {
             int boundUserId = requireBoundUser(ctx, body.userId());
-            // Client gửi 0 cho "tìm trên tất cả hội thoại" (body JSON không có null cho số).
+            // Client sends 0 for "search all conversations" (JSON numeric bodies have no null).
             Integer conversationId = body.conversationId() == null || body.conversationId() == 0
                     ? null : body.conversationId();
             return new SearchResponse(chatDao.searchMessages(boundUserId, body.query(), conversationId));
@@ -241,7 +248,7 @@ public class ChatSocketServer implements AutoCloseable {
             try {
                 session.eventSender().send(EVENT_MESSAGE, event);
             } catch (IOException ignored) {
-                // Client đích đã rời mạng; tin nhắn đã lưu DB và sẽ được thấy khi họ mở lại.
+                // Destination client left the network; the message is saved in DB and seen on return.
             }
         }
     }

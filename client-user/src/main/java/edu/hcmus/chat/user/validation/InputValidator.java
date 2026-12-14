@@ -3,10 +3,10 @@ package edu.hcmus.chat.user.validation;
 import java.util.regex.Pattern;
 
 /**
- * Kiểm tra dữ liệu đầu vào cơ bản dùng chung cho tầng giao diện và tầng
- * nghiệp vụ. Đây không phải trình xác thực RFC đầy đủ: email chỉ cần dạng
- * thông dụng `local@domain.tld`, đủ để loại bỏ dữ liệu hiển nhiên sai mà
- * không từ chối các địa chỉ phổ biến.
+ * Basic input validation shared by the UI and service layers.
+ * This is not a full RFC validator: email only needs the common
+ * `local@domain.tld` shape, enough to reject obviously malformed data
+ * without rejecting common addresses.
  */
 public final class InputValidator {
 

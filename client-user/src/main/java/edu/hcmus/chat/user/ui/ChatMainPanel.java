@@ -1,10 +1,15 @@
 package edu.hcmus.chat.user.ui;
 
 import edu.hcmus.chat.common.ui.Theme;
+import edu.hcmus.chat.user.service.AuthService;
 import edu.hcmus.chat.user.service.ChatService;
 import edu.hcmus.chat.user.service.FriendService;
+import edu.hcmus.chat.user.service.LlmException;
+import edu.hcmus.chat.user.service.LlmService;
 import edu.hcmus.chat.user.service.SocketChatService;
+import edu.hcmus.chat.user.service.UserProfileService;
 import edu.hcmus.chat.user.service.UserServiceFactory;
+import edu.hcmus.chat.user.session.SessionContext;
 import edu.hcmus.chat.user.ui.components.ChatBubblePanel;
 import edu.hcmus.chat.user.ui.components.ConversationListCellRenderer;
 import edu.hcmus.chat.user.ui.DummyUserData.DummyContact;
@@ -25,18 +30,34 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Màn hình: Khung chat chính (Phân hệ Người dùng).
- * Cấu trúc 3 phân vùng chuẩn:
- * - Bên trái (WEST): Danh sách cuộc trò chuyện, tìm kiếm, nút tạo nhóm, nút quản lý bạn bè.
- * - Ở giữa (CENTER): Vùng hiển thị bong bóng chat (100% Java Swing thuần, Zero HTML).
- * - Phía dưới (SOUTH): Thanh soạn thảo và gửi tin nhắn.
+ * Screen: main chat frame (User subsystem).
+ * Standard three-region layout:
+ * - Left (WEST): conversation list, search, create-group and friend-management buttons.
+ * - Center (CENTER): chat bubble area (100% plain Java Swing, zero HTML).
+ * - Bottom (SOUTH): message composition and send bar.
  *
- * Người phụ trách: Thành viên B (Người dùng).
+ * Owner: Member B (User subsystem).
  */
 public class ChatMainPanel extends JPanel {
 
     private final ChatService chatService = UserServiceFactory.getChatService();
     private final FriendService friendService = UserServiceFactory.getFriendService();
+    private final AuthService authService = UserServiceFactory.getAuthService();
+    private final UserProfileService profileService = UserServiceFactory.getProfileService();
+    private final LlmService llmService;
+
+    private JButton suggestButton;
+    private JButton rewriteButton;
+    private int llmGeneration;
+    private boolean llmRequestInFlight;
+    /**
+     * Fail-closed AI gate for the current conversation: stays false until the
+     * conversation's encryption metadata has been verified as non-encrypted,
+     * so an empty E2EE group is locked exactly like one with messages.
+     */
+    private boolean currentConversationAiAllowed;
+
+    private Runnable onLogoutRequested;
 
     private JButton reportSpamButton;
     private JButton groupManageButton;
@@ -61,6 +82,12 @@ public class ChatMainPanel extends JPanel {
     private ChatBubblePanel highlightedBubble;
 
     public ChatMainPanel() {
+        this(UserServiceFactory.getLlmService());
+    }
+
+    /** Test seam: injects the LLM service instead of the factory singleton. */
+    ChatMainPanel(LlmService llmService) {
+        this.llmService = java.util.Objects.requireNonNull(llmService, "llmService");
         initComponents();
         if (chatService instanceof SocketChatService socketChatService) {
             socketChatService.setOnMessageReceived(this::handleIncomingMessage);
@@ -72,10 +99,10 @@ public class ChatMainPanel extends JPanel {
         setLayout(new BorderLayout());
         setBackground(Theme.BG_MAIN);
 
-        // 1. Phân vùng bên trái (WEST): Chiều rộng 340px
+        // 1. Left region (WEST): 340px wide
         add(createWestSidebar(), BorderLayout.WEST);
 
-        // 2. Phân vùng ở giữa & dưới: Khung chat chính
+        // 2. Center & bottom region: the main chat frame
         add(createChatArea(), BorderLayout.CENTER);
     }
 
@@ -88,8 +115,9 @@ public class ChatMainPanel extends JPanel {
                 new EmptyBorder(12, 10, 10, 10)
         ));
 
-        // Header trên cùng của Sidebar: Tiêu đề + Các nút tiện ích
-        JPanel topPanel = new JPanel(new BorderLayout(0, 8));
+        // Sidebar top header: profile menu row, then title, then utility buttons (stacked, never overlapping)
+        JPanel topPanel = new JPanel();
+        topPanel.setLayout(new BoxLayout(topPanel, BoxLayout.Y_AXIS));
         topPanel.setOpaque(false);
 
         JLabel appTitle = new JLabel("Đoạn chat");
@@ -127,13 +155,22 @@ public class ChatMainPanel extends JPanel {
             friendFrame.setVisible(true);
         });
 
+        JButton profileButton = createProfileButton();
+
         headerButtons.add(btnNewGroup);
         headerButtons.add(btnFriends);
 
-        topPanel.add(appTitle, BorderLayout.WEST);
-        topPanel.add(headerButtons, BorderLayout.EAST);
+        JPanel profileRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        profileRow.setOpaque(false);
+        profileRow.add(profileButton);
 
-        // Ô lọc cuộc trò chuyện theo tên + nút tìm tin nhắn trên mọi hội thoại
+        topPanel.add(profileRow);
+        topPanel.add(Box.createVerticalStrut(6));
+        topPanel.add(appTitle);
+        topPanel.add(Box.createVerticalStrut(6));
+        topPanel.add(headerButtons);
+
+        // Conversation name filter field + global message-search button
         conversationSearchField = new JTextField();
         conversationSearchField.setFont(Theme.FONT_REGULAR);
         conversationSearchField.putClientProperty("JTextField.placeholderText", "Tìm kiếm bạn bè, nhóm...");
@@ -162,11 +199,12 @@ public class ChatMainPanel extends JPanel {
         searchArea.setOpaque(false);
         searchArea.add(conversationSearchField, BorderLayout.CENTER);
         searchArea.add(btnGlobalSearch, BorderLayout.SOUTH);
-        topPanel.add(searchArea, BorderLayout.SOUTH);
+        topPanel.add(Box.createVerticalStrut(8));
+        topPanel.add(searchArea);
 
         sidebar.add(topPanel, BorderLayout.NORTH);
 
-        // Danh sách các cuộc trò chuyện (JList + Custom Renderer)
+        // Conversation list (JList + custom renderer)
         contactListModel = new DefaultListModel<>();
         contactList = new JList<>(contactListModel);
         contactList.setCellRenderer(new ConversationListCellRenderer());
@@ -191,7 +229,7 @@ public class ChatMainPanel extends JPanel {
         JPanel chatPanel = new JPanel(new BorderLayout());
         chatPanel.setBackground(Theme.BG_MAIN);
 
-        // 1. Header cuộc trò chuyện đang mở (NORTH)
+        // 1. Open-conversation header (NORTH)
         JPanel chatHeader = new JPanel(new BorderLayout(10, 6));
         chatHeader.setPreferredSize(new Dimension(0, 96));
         chatHeader.setBackground(Theme.BG_SURFACE);
@@ -253,7 +291,7 @@ public class ChatMainPanel extends JPanel {
 
         chatPanel.add(chatHeader, BorderLayout.NORTH);
 
-        // 2. Vùng hiển thị tin nhắn (CENTER)
+        // 2. Message display area (CENTER)
         messageListContainer = new JPanel();
         messageListContainer.setLayout(new BoxLayout(messageListContainer, BoxLayout.Y_AXIS));
         messageListContainer.setBackground(Theme.BG_MAIN);
@@ -264,7 +302,7 @@ public class ChatMainPanel extends JPanel {
         messageScrollPane.getVerticalScrollBar().setUnitIncrement(16);
         chatPanel.add(messageScrollPane, BorderLayout.CENTER);
 
-        // 3. Thanh nhập liệu tin nhắn (SOUTH)
+        // 3. Message input bar (SOUTH)
         JPanel inputBar = new JPanel(new BorderLayout(10, 0));
         inputBar.setPreferredSize(new Dimension(0, 65));
         inputBar.setBackground(Theme.BG_SURFACE);
@@ -281,8 +319,36 @@ public class ChatMainPanel extends JPanel {
         JButton btnSend = Theme.createPrimaryButton("Gửi");
         btnSend.addActionListener(e -> handleSendMessage());
 
+        suggestButton = Theme.createSecondaryButton("Gợi ý AI");
+        suggestButton.addActionListener(e -> handleSuggestReplies());
+        rewriteButton = Theme.createSecondaryButton("Sửa bằng AI");
+        rewriteButton.addActionListener(e -> handleRewriteDraft());
+        messageInputField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                refreshLlmButtons();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                refreshLlmButtons();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                refreshLlmButtons();
+            }
+        });
+
+        JPanel inputActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        inputActions.setOpaque(false);
+        inputActions.add(suggestButton);
+        inputActions.add(rewriteButton);
+        inputActions.add(btnSend);
+
         inputBar.add(messageInputField, BorderLayout.CENTER);
-        inputBar.add(btnSend, BorderLayout.EAST);
+        inputBar.add(inputActions, BorderLayout.EAST);
+        refreshLlmButtons();
 
         chatPanel.add(inputBar, BorderLayout.SOUTH);
         return chatPanel;
@@ -317,7 +383,7 @@ public class ChatMainPanel extends JPanel {
         }
     }
 
-    /** Tin nhắn mới tới qua socket: tải lại danh sách và nạp lại hội thoại đang mở nếu đúng hội thoại đó. */
+    /** A new message arrived over the socket: reload the list and the open conversation if it matches. */
     private void handleIncomingMessage(int conversationId) {
         if (conversationId <= 0) {
             return;
@@ -331,6 +397,24 @@ public class ChatMainPanel extends JPanel {
         });
     }
 
+    /** Sau khi tin nhắn đã được tải (và đánh dấu đã đọc ở DAO), xoá badge chưa đọc của hội thoại trong danh sách. */
+    private void markContactReadInList(int conversationId) {
+        for (int i = 0; i < contactListModel.getSize(); i++) {
+            DummyContact existing = contactListModel.getElementAt(i);
+            if (existing.conversationId() == conversationId && existing.unreadCount() != 0) {
+                DummyContact readCopy = new DummyContact(
+                        existing.conversationId(), existing.name(), existing.lastMessage(), existing.lastTime(),
+                        existing.isGroup(), existing.isOnline(), 0, existing.otherUserId(),
+                        existing.lastMessageEncrypted(), existing.lastMessageKeyVersion(), existing.lastMessageNonce());
+                contactListModel.set(i, readCopy);
+                if (currentActiveContact != null && currentActiveContact.conversationId() == conversationId) {
+                    currentActiveContact = readCopy;
+                }
+                return;
+            }
+        }
+    }
+
     private void selectConversationById(int conversationId) {
         for (int i = 0; i < contactListModel.getSize(); i++) {
             if (contactListModel.getElementAt(i).conversationId() == conversationId) {
@@ -342,7 +426,11 @@ public class ChatMainPanel extends JPanel {
     }
 
     private void selectConversation(DummyContact contact) {
+        // Any LLM result still in flight belongs to the previous conversation now.
+        llmGeneration++;
+        currentConversationAiAllowed = false;
         this.currentActiveContact = contact;
+        refreshLlmButtons();
         selectedMessageIds.clear();
         selectionMode = false;
         if (highlightedBubble != null) {
@@ -360,7 +448,15 @@ public class ChatMainPanel extends JPanel {
         activeChatTitleLabel.setText(contact.name());
 
         if (contact.isGroup()) {
-            activeChatStatusLabel.setText("Nhóm trò chuyện • 4 thành viên");
+            int memberCount;
+            try {
+                memberCount = chatService.getGroupMembers(contact.conversationId()).size();
+            } catch (IllegalStateException e) {
+                activeChatStatusLabel.setText("Chưa xác minh phiên đăng nhập");
+                activeChatStatusLabel.setForeground(Theme.DANGER_COLOR);
+                return;
+            }
+            activeChatStatusLabel.setText("Nhóm trò chuyện • " + memberCount + " thành viên");
             activeChatStatusLabel.setForeground(Theme.PRIMARY_COLOR);
         } else if (contact.isOnline()) {
             activeChatStatusLabel.setText("● Đang hoạt động");
@@ -380,7 +476,7 @@ public class ChatMainPanel extends JPanel {
             groupManageButton.setVisible(contact.isGroup());
         }
 
-        // Tải danh sách bong bóng tin nhắn riêng cho cuộc trò chuyện này
+        // Load this conversation's bubble list
         messageListContainer.removeAll();
         List<DummyMessage> messages;
         try {
@@ -392,6 +488,16 @@ public class ChatMainPanel extends JPanel {
             messageListContainer.repaint();
             return;
         }
+        markContactReadInList(contact.conversationId());
+        boolean metadataAllowsAi;
+        try {
+            metadataAllowsAi = llmService.isUsableForConversation(contact.conversationId());
+        } catch (RuntimeException e) {
+            metadataAllowsAi = false;
+        }
+        currentConversationAiAllowed = metadataAllowsAi
+                && messages.stream().noneMatch(DummyMessage::encrypted);
+        refreshLlmButtons();
         for (DummyMessage msg : messages) {
             ChatBubblePanel bubble = new ChatBubblePanel(
                     msg.messageId(),
@@ -407,7 +513,7 @@ public class ChatMainPanel extends JPanel {
         messageListContainer.revalidate();
         messageListContainer.repaint();
 
-        // Tự động cuộn xuống tin nhắn mới nhất
+        // Auto-scroll to the newest message
         SwingUtilities.invokeLater(() -> {
             JScrollBar vertical = messageScrollPane.getVerticalScrollBar();
             vertical.setValue(vertical.getMaximum());
@@ -616,6 +722,127 @@ public class ChatMainPanel extends JPanel {
         selectConversationById(contact.conversationId());
     }
 
+    /** Đăng ký hành động đăng xuất do cửa sổ chính sở hữu (dừng monitor, thu hồi phiên, quay lại màn hình đăng nhập). */
+    public void setOnLogoutRequested(Runnable onLogoutRequested) {
+        this.onLogoutRequested = onLogoutRequested;
+    }
+
+    private JButton createProfileButton() {
+        String username = SessionContext.currentUsername();
+        JButton button = new JButton("Menu", burgerMenuIcon());
+        button.setFont(Theme.FONT_BOLD);
+        button.setFocusPainted(false);
+        button.setToolTipText(username == null || username.isBlank() ? "Tài khoản" : username);
+        JPopupMenu popup = buildProfilePopup();
+        button.addActionListener(e -> {
+            int x = Math.max(0, button.getWidth() - popup.getPreferredSize().width);
+            popup.show(button, x, button.getHeight());
+        });
+        return button;
+    }
+
+    private JPopupMenu buildProfilePopup() {
+        JPopupMenu popup = new JPopupMenu();
+        JMenuItem usernameItem = new JMenuItem("");
+        usernameItem.setEnabled(false);
+        usernameItem.setFont(Theme.FONT_BOLD);
+        JMenuItem detailItem = new JMenuItem("Tài khoản");
+        detailItem.setEnabled(false);
+        popup.add(usernameItem);
+        popup.add(detailItem);
+        popup.addSeparator();
+
+        JMenuItem profileItem = new JMenuItem("Hồ sơ cá nhân");
+        profileItem.addActionListener(e -> {
+            if (requireVerifiedSession()) {
+                new ProfileDialog((Frame) SwingUtilities.getWindowAncestor(this)).setVisible(true);
+            }
+        });
+        popup.add(profileItem);
+
+        JMenuItem changePasswordItem = new JMenuItem("Đổi mật khẩu");
+        changePasswordItem.addActionListener(e -> {
+            if (requireVerifiedSession()) {
+                new ChangePasswordDialog(
+                        (Frame) SwingUtilities.getWindowAncestor(this), authService).setVisible(true);
+            }
+        });
+        popup.add(changePasswordItem);
+
+        popup.addSeparator();
+
+        JMenuItem logoutItem = new JMenuItem("Đăng xuất");
+        logoutItem.addActionListener(e -> {
+            if (onLogoutRequested != null) {
+                onLogoutRequested.run();
+            } else {
+                JOptionPane.showMessageDialog(this,
+                        "Đăng xuất chỉ khả dụng ở cửa sổ chính của ứng dụng.",
+                        "Thông báo", JOptionPane.INFORMATION_MESSAGE);
+            }
+        });
+        popup.add(logoutItem);
+
+        popup.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
+            @Override
+            public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) {
+                refreshProfileHeader(usernameItem, detailItem);
+            }
+
+            @Override
+            public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) {
+            }
+
+            @Override
+            public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) {
+            }
+        });
+        return popup;
+    }
+
+    private void refreshProfileHeader(JMenuItem usernameItem, JMenuItem detailItem) {
+        String username = SessionContext.currentUsername();
+        usernameItem.setText(username == null || username.isBlank() ? "Chưa đăng nhập" : username);
+        detailItem.setText("Đang tải thông tin...");
+        try {
+            AsyncUi.runAsync(profileService::getCurrentProfile,
+                    maybeProfile -> detailItem.setText(maybeProfile
+                            .map(profile -> profile.fullName() + " • " + profile.email())
+                            .orElse("")),
+                    error -> detailItem.setText(""));
+        } catch (IllegalStateException e) {
+            detailItem.setText("");
+        }
+    }
+
+    private boolean requireVerifiedSession() {
+        if (SessionContext.isOperational()) {
+            return true;
+        }
+        JOptionPane.showMessageDialog(this,
+                "Phiên đăng nhập đang chờ xác minh. Vui lòng thử lại sau.",
+                "Phiên đăng nhập", JOptionPane.WARNING_MESSAGE);
+        return false;
+    }
+
+    /** Burger icon drawn directly so it renders regardless of the UI font's glyph coverage. */
+    private static Icon burgerMenuIcon() {
+        int size = 16;
+        java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(
+                size, size, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        Graphics2D graphics = image.createGraphics();
+        try {
+            graphics.setColor(Color.DARK_GRAY);
+            graphics.setStroke(new BasicStroke(2f));
+            for (int y = 4; y <= 12; y += 4) {
+                graphics.drawLine(2, y, 13, y);
+            }
+        } finally {
+            graphics.dispose();
+        }
+        return new ImageIcon(image);
+    }
+
     private void handleReportSpam() {
         DummyContact contact = currentActiveContact;
         if (contact == null || contact.isGroup() || contact.otherUserId() <= 0) {
@@ -638,6 +865,155 @@ public class ChatMainPanel extends JPanel {
         }
     }
 
+    // ---------------------------------------------------------------- LLM (11.8)
+
+    /**
+     * Enables/disables the AI buttons from configuration, conversation and
+     * verified encryption metadata (see {@link LlmService#isUsableForConversation}).
+     * The gate is fail-closed: it opens only after the current conversation
+     * was verified non-encrypted, regardless of how many messages it has.
+     * {@code GroqLlmService} re-checks authoritatively before any HTTP call.
+     */
+    private void refreshLlmButtons() {
+        if (suggestButton == null || rewriteButton == null) {
+            return;
+        }
+        boolean configured = llmService.isConfigured();
+        boolean hasConversation = currentActiveContact != null;
+        boolean enabled = configured && hasConversation
+                && currentConversationAiAllowed && !llmRequestInFlight;
+        suggestButton.setEnabled(enabled);
+        String draft = messageInputField == null ? "" : messageInputField.getText();
+        rewriteButton.setEnabled(enabled && !draft.isBlank());
+
+        String tooltip;
+        if (!configured) {
+            tooltip = "Chưa cấu hình biến môi trường GROQ_API_KEY";
+        } else if (!hasConversation) {
+            tooltip = "Chọn một hội thoại để dùng AI";
+        } else if (!currentConversationAiAllowed) {
+            tooltip = "AI không khả dụng trong nhóm mã hoá (E2EE) "
+                    + "hoặc chưa xác minh được trạng thái mã hoá";
+        } else if (llmRequestInFlight) {
+            tooltip = "Đang chờ phản hồi từ Groq...";
+        } else {
+            tooltip = "Nội dung được gửi tới dịch vụ Groq (bên thứ ba) khi sử dụng";
+        }
+        suggestButton.setToolTipText(tooltip);
+        rewriteButton.setToolTipText(tooltip);
+    }
+
+    private boolean isCurrentLlmGeneration(int generation, int conversationId) {
+        return generation == llmGeneration
+                && currentActiveContact != null
+                && currentActiveContact.conversationId() == conversationId;
+    }
+
+    private void handleSuggestReplies() {
+        if (currentActiveContact == null || llmRequestInFlight) {
+            return;
+        }
+        int conversationId = currentActiveContact.conversationId();
+        String conversationName = currentActiveContact.name();
+        int generation = llmGeneration;
+        List<LlmService.ChatSnippet> snippets;
+        try {
+            snippets = chatService.getMessages(conversationId).stream()
+                    .map(message -> new LlmService.ChatSnippet(
+                            message.senderName(), message.content(), message.isMe()))
+                    .toList();
+        } catch (IllegalStateException e) {
+            activeChatStatusLabel.setText("Chưa xác minh phiên đăng nhập");
+            activeChatStatusLabel.setForeground(Theme.DANGER_COLOR);
+            return;
+        }
+        llmRequestInFlight = true;
+        refreshLlmButtons();
+        AsyncUi.runAsync(() -> llmService.suggestReplies(conversationId, conversationName, snippets),
+                suggestions -> {
+            llmRequestInFlight = false;
+            refreshLlmButtons();
+            if (!isCurrentLlmGeneration(generation, conversationId)) {
+                return; // user switched conversation meanwhile: drop the stale result
+            }
+            LlmSuggestionDialog dialog = new LlmSuggestionDialog(
+                    (Frame) SwingUtilities.getWindowAncestor(this), suggestions);
+            dialog.setVisible(true);
+            String chosen = dialog.getSelectedSuggestion();
+            if (chosen != null && isCurrentLlmGeneration(generation, conversationId)) {
+                messageInputField.setText(chosen);
+                messageInputField.requestFocusInWindow();
+                refreshLlmButtons();
+            }
+        }, error -> {
+            llmRequestInFlight = false;
+            refreshLlmButtons();
+            if (!isCurrentLlmGeneration(generation, conversationId)) {
+                return;
+            }
+            showLlmError(error);
+        });
+    }
+
+    private void handleRewriteDraft() {
+        if (currentActiveContact == null || llmRequestInFlight) {
+            return;
+        }
+        String snapshot = messageInputField.getText();
+        if (snapshot.isBlank()) {
+            JOptionPane.showMessageDialog(this,
+                    "Hãy nhập bản nháp cần chỉnh sửa trước.",
+                    "AI", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        int conversationId = currentActiveContact.conversationId();
+        int generation = llmGeneration;
+        llmRequestInFlight = true;
+        refreshLlmButtons();
+        AsyncUi.runAsync(() -> llmService.rewriteDraft(conversationId, snapshot), revised -> {
+            llmRequestInFlight = false;
+            refreshLlmButtons();
+            if (!isCurrentLlmGeneration(generation, conversationId)) {
+                return; // user switched conversation meanwhile: drop the stale result
+            }
+            if (!messageInputField.getText().equals(snapshot)) {
+                JOptionPane.showMessageDialog(this,
+                        "Bản nháp đã thay đổi trong lúc chờ. Kết quả chỉnh sửa của bản cũ đã bị bỏ qua.",
+                        "AI", JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+            LlmRewriteDialog dialog = new LlmRewriteDialog(
+                    (Frame) SwingUtilities.getWindowAncestor(this), snapshot, revised);
+            dialog.setVisible(true);
+            if (dialog.isAccepted()
+                    && isCurrentLlmGeneration(generation, conversationId)
+                    && messageInputField.getText().equals(snapshot)) {
+                messageInputField.setText(dialog.getRewrittenText());
+                messageInputField.requestFocusInWindow();
+                refreshLlmButtons();
+            }
+        }, error -> {
+            llmRequestInFlight = false;
+            refreshLlmButtons();
+            if (!isCurrentLlmGeneration(generation, conversationId)) {
+                return;
+            }
+            showLlmError(error);
+        });
+    }
+
+    private void showLlmError(Throwable error) {
+        String message;
+        if (error instanceof LlmException llmException) {
+            message = llmException.getMessage();
+        } else if (error instanceof IllegalStateException) {
+            message = "Phiên đăng nhập chưa được xác minh. Vui lòng đăng nhập lại.";
+        } else {
+            message = "Không gọi được dịch vụ AI. Vui lòng thử lại sau.";
+        }
+        JOptionPane.showMessageDialog(this, message, "AI", JOptionPane.ERROR_MESSAGE);
+    }
+
     private void handleSendMessage() {
         String content = messageInputField.getText().trim();
         if (content.isEmpty() || currentActiveContact == null) {
@@ -653,7 +1029,7 @@ public class ChatMainPanel extends JPanel {
         }
         messageInputField.setText("");
 
-        // Tải lại tin nhắn của cuộc trò chuyện đang chọn
+        // Reload the selected conversation's messages
         selectConversation(currentActiveContact);
     }
 }

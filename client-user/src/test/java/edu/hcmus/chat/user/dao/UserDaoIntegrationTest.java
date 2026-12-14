@@ -24,10 +24,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Integration test UserDao / token DAO với MySQL thật.
+ * UserDao / reset-request DAO integration test against a real MySQL/MariaDB.
  *
- * <p>Chỉ chạy khi biến môi trường {@code CHAT_IT_DB=true} và schema
- * {@code script/schema.sql} đã được nạp vào {@code chat_system}.</p>
+ * <p>Runs only when {@code CHAT_IT_DB=true} and the schema from
+ * {@code script/schema.sql} has been loaded into {@code chat_system}.</p>
  */
 class UserDaoIntegrationTest {
 
@@ -118,7 +118,7 @@ class UserDaoIntegrationTest {
             assertEquals(username, profile.username());
             assertEquals(email, profile.email());
 
-            int rows = userDao.updateProfile(connection, userId, "Updated Name",
+            int rows = userDao.updateProfile(connection, userId, "Updated Name", email,
                     "Ha Noi", LocalDate.of(1999, 2, 3), GenderType.FEMALE, 0);
             assertEquals(1, rows);
             return null;
@@ -136,9 +136,9 @@ class UserDaoIntegrationTest {
     @Test
     void staleProfileUpdateReturnsZeroAndDoesNotOverwrite() {
         transactionManager.inTransaction(connection -> {
-            assertEquals(1, userDao.updateProfile(connection, userId, "First Writer",
+            assertEquals(1, userDao.updateProfile(connection, userId, "First Writer", email,
                     "Ha Noi", null, GenderType.FEMALE, 0));
-            assertEquals(0, userDao.updateProfile(connection, userId, "Second Writer",
+            assertEquals(0, userDao.updateProfile(connection, userId, "Second Writer", email,
                     "Da Nang", null, GenderType.MALE, 0));
             return null;
         });
@@ -151,13 +151,13 @@ class UserDaoIntegrationTest {
 
     @Test
     void updateReturnsOneEvenWhenOnlyVersionChanges() {
-        // Chứng minh ở tầng SQL: dù các trường hồ sơ giống hệt, version vẫn
-        // tăng nên executeUpdate trả 1. Vì thế rows == 0 không bao giờ có
-        // nghĩa "dữ liệu không đổi".
+        // Proven at the SQL layer: even with identical profile fields, version still
+        // increments so executeUpdate returns 1. Hence rows == 0 never means
+        // "data unchanged".
         transactionManager.inTransaction(connection -> {
-            assertEquals(1, userDao.updateProfile(connection, userId, "Integration Test",
+            assertEquals(1, userDao.updateProfile(connection, userId, "Integration Test", email,
                     "", LocalDate.of(2000, 1, 1), GenderType.OTHER, 0));
-            assertEquals(1, userDao.updateProfile(connection, userId, "Integration Test",
+            assertEquals(1, userDao.updateProfile(connection, userId, "Integration Test", email,
                     "", LocalDate.of(2000, 1, 1), GenderType.OTHER, 1));
             return null;
         });
@@ -176,7 +176,7 @@ class UserDaoIntegrationTest {
 
         assertTrue(userDao.findProfileById(userId).isEmpty());
         try (Connection connection = DatabaseConnection.getConnection()) {
-            assertEquals(0, userDao.updateProfile(connection, userId, "Ghost",
+            assertEquals(0, userDao.updateProfile(connection, userId, "Ghost", email,
                     "", null, GenderType.OTHER, 0));
         }
     }

@@ -14,15 +14,15 @@ import java.time.ZoneOffset;
 import java.util.Optional;
 
 /**
- * Truy cập bảng {@code user_sessions}.
+ * Accesses the {@code user_sessions} table.
  *
- * <p><b>Hợp đồng thời gian:</b> các cột {@code login_at}, {@code last_seen_at},
- * {@code logout_at} được ghi và đọc theo UTC. JDBC URL cấu hình
- * {@code serverTimezone=UTC}; khi đọc, {@link java.sql.Timestamp} được chuyển
- * tường minh qua {@link Instant} rồi mới sang {@link LocalDateTime} tại
- * {@link ZoneOffset#UTC}. Không dùng {@code Timestamp.toLocalDateTime()} hay
- * timezone mặc định của JVM, vì như vậy idle/absolute timeout sẽ sai lệch theo
- * cấu hình máy chạy client.</p>
+ * <p><b>Time contract:</b> the {@code login_at}, {@code last_seen_at},
+ * {@code logout_at} columns are written and read in UTC. The JDBC URL sets
+ * {@code serverTimezone=UTC}; on read, {@link java.sql.Timestamp} is converted
+ * explicitly via {@link Instant} before becoming a {@link LocalDateTime} at
+ * {@link ZoneOffset#UTC}. Never use {@code Timestamp.toLocalDateTime()} or
+ * the JVM default timezone, which would skew idle/absolute timeouts by
+ * the client machine's configuration.</p>
  */
 public class SessionDaoImplement implements SessionDao {
 
@@ -162,10 +162,10 @@ public class SessionDaoImplement implements SessionDao {
     }
 
     private static LocalDateTime toLocalDateTime(Timestamp timestamp) {
-        // Timestamp.toLocalDateTime() dùng timezone mặc định của JVM, trong khi
-        // SessionPolicy quy đổi LocalDateTime theo UTC. Nếu JVM không phải UTC
-        // (ví dụ Asia/Saigon) thì phiên sẽ "trẻ" hơn thực tế nhiều giờ và các
-        // mốc idle/absolute timeout bị kéo dài sai. Quy đổi tường minh tại UTC.
+        // Timestamp.toLocalDateTime() uses the JVM default timezone, while
+        // SessionPolicy converts LocalDateTime in UTC. If the JVM is not UTC
+        // (e.g. Asia/Saigon) the session looks hours younger than it is and
+        // idle/absolute deadlines stretch incorrectly. Convert explicitly at UTC.
         return timestamp == null ? null
                 : LocalDateTime.ofInstant(timestamp.toInstant(), ZoneOffset.UTC);
     }

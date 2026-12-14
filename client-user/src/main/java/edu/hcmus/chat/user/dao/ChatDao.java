@@ -7,7 +7,7 @@ import edu.hcmus.chat.user.ui.DummyUserData.DummyMessage;
 import java.util.List;
 
 public interface ChatDao {
-    List<DummyContact> findConversationsByUserId(int userId);
+    List<DummyContact> findConversationsByUserId(int userId, java.time.Instant onlineSince);
     List<DummyMessage> findMessagesByConversationId(int conversationId, int userId);
     boolean insertMessage(int conversationId, int senderId, String content);
     boolean createGroupConversation(String groupName, int creatorId, List<Integer> memberIds);
@@ -16,10 +16,10 @@ public interface ChatDao {
                                              java.util.Map<Integer, String> wrappedKeyByUserId);
 
     /**
-     * Mở hội thoại 1-1 sẵn có giữa hai người hoặc tạo mới nếu chưa có.
+     * Opens the existing 1-1 conversation between two users, or creates one if none exists.
      *
-     * @return conversation_id của hội thoại, hoặc 0 nếu một trong hai tài
-     *         khoản không tồn tại/đã bị xoá hoặc hai người trùng nhau
+     * @return the conversation_id, or 0 if either account
+     *         does not exist/was deleted, or both users are the same
      */
     int createOrOpenDirectConversation(int userAId, int userBId);
 

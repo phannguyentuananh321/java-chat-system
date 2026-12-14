@@ -2,12 +2,14 @@ package edu.hcmus.chat.user.service;
 
 import edu.hcmus.chat.common.model.GenderType;
 import edu.hcmus.chat.user.dao.DataAccessException;
+import edu.hcmus.chat.user.dao.DuplicateKeyException;
 import edu.hcmus.chat.user.dao.JdbcTransactionManager;
 import edu.hcmus.chat.user.dao.TransactionManager;
 import edu.hcmus.chat.user.dao.UserDao;
 import edu.hcmus.chat.user.dao.UserDaoImplement;
 import edu.hcmus.chat.user.model.UserProfile;
 import edu.hcmus.chat.user.session.SessionContext;
+import edu.hcmus.chat.user.validation.InputValidator;
 
 import java.time.Clock;
 import java.time.LocalDate;
@@ -17,12 +19,12 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Cài đặt hồ sơ cá nhân với optimistic locking trên {@code users.version}.
+ * Personal-profile implementation with optimistic locking on {@code users.version}.
  *
- * <p>Luồng cập nhật: mở transaction, khoá dòng, kiểm tra tồn tại, so version,
- * bỏ qua ghi nếu dữ liệu không đổi, rồi mới UPDATE. Nhờ bước so sánh trước,
- * một UPDATE trả 0 dòng sau khi đã khoá và version khớp là bất thường thật sự,
- * không được "đoán" là thành công.</p>
+ * <p>Update flow: open transaction, lock the row, check existence, compare version,
+ * skip the write when data is unchanged, then UPDATE. Thanks to the pre-check,
+ * a 0-row UPDATE after locking with a matching version is a genuine anomaly,
+ * never "guessed" as success.</p>
  */
 public class UserProfileServiceImplement implements UserProfileService {
 
@@ -51,14 +53,15 @@ public class UserProfileServiceImplement implements UserProfileService {
         if (userId == null) {
             return Optional.empty();
         }
-        // Lỗi CSDL được truyền ra ngoài (DataAccessException) thay vì gộp
-        // chung với "không tìm thấy hồ sơ".
+        // Database errors propagate (DataAccessException) instead of being merged
+        // with "profile not found".
         return userDao.findProfileById(userId);
     }
 
     @Override
     public ProfileUpdateResult updateCurrentProfile(int expectedVersion,
                                                     String fullName,
+                                                    String email,
                                                     String address,
                                                     LocalDate dateOfBirth,
                                                     GenderType gender) {
@@ -68,12 +71,14 @@ public class UserProfileServiceImplement implements UserProfileService {
         }
 
         String normalizedName = fullName == null ? "" : fullName.trim();
+        String normalizedEmail = email == null ? "" : email.trim();
         String normalizedAddress = address == null ? "" : address.trim();
         GenderType normalizedGender = gender == null ? GenderType.OTHER : gender;
 
         if (expectedVersion < 0
                 || normalizedName.isEmpty()
                 || normalizedName.length() > MAX_FULL_NAME_LENGTH
+                || !InputValidator.isValidEmail(normalizedEmail)
                 || normalizedAddress.length() > MAX_ADDRESS_LENGTH
                 || (dateOfBirth != null && dateOfBirth.isAfter(LocalDate.now(clock)))) {
             return ProfileUpdateResult.INVALID_INPUT;
@@ -92,22 +97,22 @@ public class UserProfileServiceImplement implements UserProfileService {
                     return ProfileUpdateResult.STALE_DATA;
                 }
 
-                // UPDATE luôn tăng version nên nếu dữ liệu hồ sơ không đổi thì
-                // không cần ghi; tránh tăng version vô ích và tránh nhập nhằng
-                // "0 dòng = không đổi" ở tầng DAO.
-                if (isUnchanged(current, normalizedName, normalizedAddress, dateOfBirth, normalizedGender)) {
+                // UPDATE always bumps the version, so unchanged profile data needs
+                // no write; avoids a pointless bump and the ambiguity of
+                // "0 rows = unchanged" at the DAO layer.
+                if (isUnchanged(current, normalizedName, normalizedEmail, normalizedAddress, dateOfBirth, normalizedGender)) {
                     return ProfileUpdateResult.SUCCESS;
                 }
 
-                int rows = userDao.updateProfile(connection, userId, normalizedName, normalizedAddress,
+                int rows = userDao.updateProfile(connection, userId, normalizedName, normalizedEmail, normalizedAddress,
                         dateOfBirth, normalizedGender, expectedVersion);
                 if (rows == 1) {
                     return ProfileUpdateResult.SUCCESS;
                 }
 
-                // Đã khoá dòng và version khớp trước khi UPDATE, nên 0 dòng là
-                // bất thường. Đọc lại để phân biệt bị xoá đồng thời hay không,
-                // còn lại coi là lỗi kỹ thuật, không phải SUCCESS.
+                // The row was locked and the version matched before UPDATE, so 0 rows is
+                // anomalous. Re-read to tell concurrent deletion apart; anything else
+                // is a technical error, not SUCCESS.
                 Optional<UserProfile> after =
                         userDao.findProfileByIdForUpdate(connection, userId);
                 if (after.isEmpty()) {
@@ -121,17 +126,21 @@ public class UserProfileServiceImplement implements UserProfileService {
                         + expectedVersion + " (user_id=" + userId + ")");
                 return ProfileUpdateResult.DB_ERROR;
             });
+        } catch (DuplicateKeyException e) {
+            return ProfileUpdateResult.EMAIL_EXISTS;
         } catch (DataAccessException e) {
             LOGGER.log(Level.WARNING, "Lỗi CSDL khi cập nhật hồ sơ người dùng " + userId, e);
             return ProfileUpdateResult.DB_ERROR;
         }
     }
 
-    private static boolean isUnchanged(UserProfile current, String fullName, String address,
+    private static boolean isUnchanged(UserProfile current, String fullName, String email, String address,
                                        LocalDate dateOfBirth, GenderType gender) {
         String currentAddress = current.address() == null ? "" : current.address().trim();
         String currentName = current.fullName() == null ? "" : current.fullName().trim();
+        String currentEmail = current.email() == null ? "" : current.email().trim();
         return currentName.equals(fullName)
+                && currentEmail.equalsIgnoreCase(email)
                 && currentAddress.equals(address)
                 && Objects.equals(current.dateOfBirth(), dateOfBirth)
                 && Objects.equals(current.gender(), gender);

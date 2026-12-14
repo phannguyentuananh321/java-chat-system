@@ -48,11 +48,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Integration test AuthService với MySQL/MariaDB thật.
+ * AuthService integration test against a real MySQL/MariaDB.
  *
- * <p>Chạy khi {@code CHAT_IT_DB=true} và bảng {@code password_reset_requests}
- * đã được tạo (xem {@code script/schema.sql} hoặc migration 003). Test dùng
- * user riêng và dọn sạch sau mỗi lần chạy.</p>
+ * <p>Runs when {@code CHAT_IT_DB=true} and the {@code password_reset_requests} table
+ * exists (see {@code script/schema.sql} or migration 003). Uses its own user
+ * and cleans up after every run.</p>
  */
 class AuthServiceMySqlIntegrationTest {
 
@@ -217,8 +217,8 @@ class AuthServiceMySqlIntegrationTest {
                     "yêu cầu chờ phải được tạo trước khi gửi email");
             long pendingId = latestPendingIdFromDb();
 
-            // Xoá mềm user trong lúc đang gửi: bước kích hoạt bằng UPDATE
-            // password sẽ khớp 0 dòng và phải rollback, giữ mật khẩu cũ.
+            // Soft-delete the user while sending: the activation UPDATE will
+            // match 0 rows and must roll back, keeping the old password.
             softDeleteUser();
             emailSender.sendRelease.countDown();
 
@@ -414,8 +414,8 @@ class AuthServiceMySqlIntegrationTest {
     }
 
     private static String extractText(javax.mail.internet.MimeMessage message) throws Exception {
-        // Đọc raw bytes rồi parse lại bằng Jakarta Mail (sender dùng Jakarta,
-        // GreenMail trả MimeMessage của javax.mail) để tránh xung đột handler.
+        // Read raw bytes and re-parse with Jakarta Mail (the sender uses Jakarta,
+        // GreenMail returns javax.mail MimeMessages) to avoid handler conflicts.
         var rawOut = new java.io.ByteArrayOutputStream();
         message.writeTo(rawOut);
         byte[] raw = rawOut.toByteArray();

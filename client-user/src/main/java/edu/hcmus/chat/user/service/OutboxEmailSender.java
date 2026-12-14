@@ -11,11 +11,11 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Ghi mật khẩu tạm thời vào outbox cục bộ thay vì gửi email thật.
+ * Writes the temporary password to a local outbox instead of sending a real email.
  *
- * <p>Chỉ dùng ở môi trường development khi chưa cấu hình SMTP. Không in
- * mật khẩu ra log. Thư mục outbox nằm dưới thư mục người dùng và được đặt
- * quyền chỉ chủ sở hữu đọc/ghi khi hệ thống tệp hỗ trợ POSIX.</p>
+ * <p>Development-only, used when SMTP is not configured. Never prints
+ * the password to logs. The outbox lives under the user home directory, with
+ * owner-only read/write permissions where the filesystem supports POSIX.</p>
  */
 public class OutboxEmailSender implements EmailSender {
 
@@ -58,7 +58,7 @@ public class OutboxEmailSender implements EmailSender {
         try {
             Files.setPosixFilePermissions(directory, OWNER_ONLY);
         } catch (IOException | UnsupportedOperationException ignored) {
-            // Windows không hỗ trợ POSIX; vẫn giữ outbox ngoài thư mục dự án
+            // Windows has no POSIX support; the outbox simply stays outside the project folder
         }
     }
 

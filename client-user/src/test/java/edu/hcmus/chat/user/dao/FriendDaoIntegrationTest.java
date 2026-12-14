@@ -30,11 +30,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Integration test FriendDao/SpamReportDao với MariaDB thật: cửa sổ online
- * 3 phút theo `last_seen_at`, tìm kiếm loại trừ đúng chiều block, chặn gửi
- * lời mời khi có block, và điều kiện báo cáo spam.
+ * FriendDao/SpamReportDao integration test against a real MariaDB: the 3-minute
+ * online window on `last_seen_at`, search excluding the correct block direction,
+ * rejecting requests while blocked, and the spam-report condition.
  *
- * <p>Chỉ chạy khi {@code CHAT_IT_DB=true}.</p>
+ * <p>Runs only when {@code CHAT_IT_DB=true}.</p>
  */
 class FriendDaoIntegrationTest {
 

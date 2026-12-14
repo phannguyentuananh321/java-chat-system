@@ -15,10 +15,10 @@ import java.util.Objects;
 import java.util.function.Consumer;
 
 /**
- * Màn hình: Quản lý bạn bè và Lời mời kết bạn (Phân hệ Người dùng).
- * Kế thừa JPanel, tích hợp JTabbedPane chia tách danh sách bạn bè, lời mời
- * và bạn bè đang online. Mọi thao tác đều gọi service thật và chỉ báo
- * thành công khi service/database thực sự thành công.
+ * Screen: friend management and friend requests (User subsystem).
+ * A JPanel with a JTabbedPane separating friends, online friends and requests.
+ * Every action calls the real service and only reports
+ * success when the service/database really succeeded.
  */
 public class FriendManagementPanel extends JPanel {
 
@@ -47,7 +47,7 @@ public class FriendManagementPanel extends JPanel {
         loadData();
     }
 
-    /** Callback mở hội thoại ở màn hình chat chính, nhận conversationId đã mở/tạo. */
+    /** Callback that opens a conversation in the main chat screen; receives the opened/created conversationId. */
     public void setOnChatRequested(Consumer<Integer> onChatRequested) {
         this.onChatRequested = onChatRequested;
     }
@@ -57,7 +57,7 @@ public class FriendManagementPanel extends JPanel {
         setBackground(Theme.BG_MAIN);
         setBorder(new EmptyBorder(20, 20, 20, 20));
 
-        // 1. Header: Tiêu đề và Thanh tìm kiếm người dùng
+        // 1. Header: title and user search bar
         JPanel headerPanel = new JPanel(new BorderLayout(10, 10));
         headerPanel.setOpaque(false);
 
@@ -116,7 +116,7 @@ public class FriendManagementPanel extends JPanel {
         headerPanel.add(searchArea, BorderLayout.SOUTH);
         add(headerPanel, BorderLayout.NORTH);
 
-        // 2. Nội dung trung tâm: JTabbedPane chia 3 tab
+        // 2. Center content: JTabbedPane with 3 tabs
         JTabbedPane tabbedPane = new JTabbedPane();
         tabbedPane.setFont(Theme.FONT_BOLD);
 
@@ -425,7 +425,7 @@ public class FriendManagementPanel extends JPanel {
         return new Integer[]{((Number) requestsTableModel.getValueAt(selectedRow, 0)).intValue()};
     }
 
-    /** Seam hiển thị thông báo để test thay dialog modal bằng bản ghi trong bộ nhớ. */
+    /** Message-display seam so tests can record instead of showing modal dialogs. */
     protected void showMessage(String message, String title, int messageType) {
         JOptionPane.showMessageDialog(this, message, title, messageType);
     }

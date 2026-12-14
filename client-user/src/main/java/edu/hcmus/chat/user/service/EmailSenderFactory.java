@@ -6,19 +6,19 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Chọn {@link EmailSender} theo biến môi trường.
+ * Selects an {@link EmailSender} from environment variables.
  *
- * <p>Quy tắc fail-closed: ở development chưa khai báo SMTP host thì dùng
- * {@link OutboxEmailSender}; một khi đã ở production, hoặc đã khai báo một
- * phần cấu hình SMTP, toàn bộ cấu hình bắt buộc phải đầy đủ và hợp lệ —
- * nếu không ném {@link IllegalStateException} nêu tên biến thiếu (không lộ
- * giá trị) thay vì âm thầm rơi về outbox hay gửi qua kết nối không mã hoá.</p>
+ * <p>Fail-closed rule: in development without an SMTP host, use
+ * {@link OutboxEmailSender}; once in production, or once any part of
+ * the SMTP configuration is declared, all required settings must be complete and valid —
+ * otherwise throw {@link IllegalStateException} naming the missing variables (never leaking
+ * values) instead of silently falling back to the outbox or sending over plaintext.</p>
  *
- * <p>Biến môi trường: {@code CHAT_ENV} (development|production, mặc định
+ * <p>Environment variables: {@code CHAT_ENV} (development|production, default
  * development), {@code CHAT_SMTP_HOST}, {@code CHAT_SMTP_PORT},
  * {@code CHAT_SMTP_USERNAME}, {@code CHAT_SMTP_PASSWORD},
  * {@code CHAT_SMTP_FROM}, {@code CHAT_SMTP_SECURITY}
- * (starttls|ssl|none, mặc định starttls).</p>
+ * (starttls|ssl|none, default starttls).</p>
  */
 public final class EmailSenderFactory {
 

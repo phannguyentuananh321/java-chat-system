@@ -88,7 +88,7 @@ public class FriendServiceImplement implements FriendService {
         if (targetId == null || targetId == currentUserId) {
             return false;
         }
-        // Chốt chặn block cả hai chiều nằm trong SQL của DAO (không phụ thuộc UI).
+        // The both-directions block guard lives in DAO SQL (independent of the UI).
         return friendDao.insertFriendRequest(currentUserId, targetId);
     }
 

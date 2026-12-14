@@ -18,10 +18,10 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Mã hoá/giải mã phía client cho nhóm đã bật mã hoá. Máy chủ (và DB) chỉ
- * thấy ciphertext cùng khoá nhóm đã bọc bằng public key của từng thành
- * viên; plaintext và khoá nhóm dạng rõ chỉ tồn tại trong bộ nhớ của
- * người dùng hiện tại (xem {@link UserKeyHolder}).
+ * Client-side encrypt/decrypt for encrypted groups. The server (and DB) only
+ * sees ciphertext plus group keys wrapped with each member's public key;
+ * plaintext and the plain group key exist only in the current user's memory
+ * (see {@link UserKeyHolder}).
  */
 class EncryptedMessageSupport {
 
@@ -35,10 +35,10 @@ class EncryptedMessageSupport {
     }
 
     /**
-     * Sinh khoá nhóm mới và bọc nó cho từng thành viên trong danh sách.
+     * Generates a new group key and wraps it for every listed member.
      *
-     * @return bản đồ userId -> khoá đã bọc, hoặc null nếu có thành viên
-     *         chưa có public key (khi đó không tạo được nhóm/xoay khoá an toàn)
+     * @return map of userId -> wrapped key, or null if any member
+     *         has no public key yet (no safe group creation/rotation then)
      */
     Map<Integer, String> planWrappedKeys(Collection<Integer> memberUserIds) {
         try {
@@ -113,7 +113,7 @@ class EncryptedMessageSupport {
         }
     }
 
-    /** Phiên bản kèm thông tin phiên bản khoá hiện tại, để client gửi lên máy chủ socket. */
+    /** Payload bundled with the current key version, for the client to send to the socket server. */
     record OutboundEncrypted(GroupCrypto.EncryptedPayload payload, int keyVersion) {
     }
 
@@ -135,9 +135,9 @@ class EncryptedMessageSupport {
     }
 
     /**
-     * Lập kế hoạch xoay khoá cho một thay đổi thành viên: nhóm không mã hoá
-     * trả map rỗng; nhóm mã hoá trả bản đồ khoá mới đã bọc cho đúng tập
-     * thành viên sau thay đổi, hoặc null nếu có thành viên chưa có public key.
+     * Plans a key rotation for a membership change: unencrypted groups
+     * return an empty map; encrypted groups return the new wrapped-key map for exactly
+     * the post-change member set, or null if a member has no public key.
      */
     Map<Integer, String> planWrappedKeysForActiveAfter(int conversationId, Collection<Integer> activeAfter) {
         if (!isEncrypted(conversationId)) {
@@ -172,6 +172,34 @@ class EncryptedMessageSupport {
             result.add(new ChatService.MessageSearchHit(hit.conversationId(), hit.conversationName(),
                     hit.messageId(), hit.senderId(), hit.senderName(), plaintext, hit.timestamp(), hit.isMe(),
                     true, hit.keyVersion(), hit.nonce()));
+        }
+        return result;
+    }
+
+    /** Giải mã dòng xem trước tin nhắn cuối trong danh sách hội thoại (ciphertext không bao giờ hiện lên UI). */
+    List<DummyUserData.DummyContact> decryptContactPreviews(int userId, List<DummyUserData.DummyContact> contacts) {
+        java.util.ArrayList<DummyUserData.DummyContact> result = new java.util.ArrayList<>(contacts.size());
+        for (DummyUserData.DummyContact contact : contacts) {
+            if (!contact.lastMessageEncrypted()) {
+                result.add(contact);
+                continue;
+            }
+            SecretKey groupKey = resolveGroupKey(userId, contact.conversationId(), contact.lastMessageKeyVersion());
+            String preview;
+            if (groupKey == null) {
+                preview = UNREADABLE_PLACEHOLDER;
+            } else {
+                try {
+                    preview = GroupCrypto.decryptMessage(groupKey, contact.lastMessage(), contact.lastMessageNonce());
+                } catch (GeneralSecurityException e) {
+                    LOGGER.log(Level.WARNING, "Không giải mã được xem trước của hội thoại " + contact.conversationId(), e);
+                    preview = UNREADABLE_PLACEHOLDER;
+                }
+            }
+            result.add(new DummyUserData.DummyContact(
+                    contact.conversationId(), contact.name(), preview, contact.lastTime(), contact.isGroup(),
+                    contact.isOnline(), contact.unreadCount(), contact.otherUserId(),
+                    true, contact.lastMessageKeyVersion(), contact.lastMessageNonce()));
         }
         return result;
     }

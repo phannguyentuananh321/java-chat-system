@@ -9,10 +9,10 @@ import java.time.LocalDate;
 import java.util.Optional;
 
 /**
- * Truy cập bảng {@code users}.
+ * Accesses the {@code users} table.
  *
- * <p>Quy ước: đọc trả {@link Optional#empty()} khi không tìm thấy, lỗi CSDL ném
- * {@link DataAccessException}, trùng UNIQUE ném {@link DuplicateKeyException}.</p>
+ * <p>Convention: reads return {@link Optional#empty()} when nothing is found; DB errors throw
+ * {@link DataAccessException}; UNIQUE violations throw {@link DuplicateKeyException}.</p>
  */
 public interface UserDao {
 
@@ -21,50 +21,50 @@ public interface UserDao {
     Optional<User> findByEmail(String email);
 
     /**
-     * Đọc và khoá dòng người dùng trong transaction hiện tại.
-     * Dùng khi cần kiểm tra rồi cập nhật mà không bị ghi đè đồng thời.
+     * Reads and locks the user row inside the current transaction.
+     * Used when a check-then-update must not be overwritten concurrently.
      */
     Optional<User> findByUsernameForUpdate(Connection connection, String username);
 
     Optional<User> findByIdForUpdate(Connection connection, int userId);
 
     /**
-     * Đọc hồ sơ kèm {@code version}. Tự mở/đóng connection, dùng cho màn hình
-     * chỉnh sửa hồ sơ.
+     * Reads the profile with its {@code version}. Opens/closes its own connection, for the
+     * profile-editing screen.
      */
     Optional<UserProfile> findProfileById(int userId);
 
     /**
-     * Đọc và khoá dòng hồ sơ trong transaction hiện tại. Connection do caller
-     * quản lý; method này không đóng/commit/rollback.
+     * Reads and locks the profile row inside the current transaction. The caller owns
+     * the connection; this method never closes/commits/rolls back.
      */
     Optional<UserProfile> findProfileByIdForUpdate(Connection connection, int userId);
 
     /**
-     * Cập nhật hồ sơ theo optimistic locking.
+     * Updates the profile using optimistic locking.
      *
-     * <p>Chỉ ghi khi {@code version} hiện tại bằng {@code expectedVersion};
-     * khi ghi thành công, version tăng đúng 1. Email cố ý không nằm trong câu
-     * UPDATE vì Phase 1 để read-only.</p>
+     * <p>Writes only when the current {@code version} equals {@code expectedVersion};
+     * on success the version increases by exactly 1. Email is part of the update;
+     * a duplicate email surfaces as {@link DuplicateKeyException}.</p>
      *
-     * @return số dòng cập nhật được (1 nếu khớp version, 0 nếu không khớp
-     * version hoặc user không tồn tại/đã xoá mềm)
+     * @return rows updated (1 on version match, 0 on mismatch
+     * or when the user does not exist/was soft-deleted)
      */
-    int updateProfile(Connection connection, int userId, String fullName, String address,
+    int updateProfile(Connection connection, int userId, String fullName, String email, String address,
                       LocalDate dateOfBirth, GenderType gender, int expectedVersion);
 
     void insertUser(User user, String passwordHash);
 
     /**
-     * @return số dòng cập nhật được (0 nghĩa là user không tồn tại)
+     * @return rows updated (0 when the user does not exist)
      */
     int updatePasswordByUserId(Connection connection, int userId, String passwordHash, boolean mustChangePassword);
 
     int updatePasswordByUserId(int userId, String passwordHash, boolean mustChangePassword);
 
-    /** Ghi cặp khoá mã hoá (public key + private key đã mã hoá bằng mật khẩu) cho một tài khoản. */
+    /** Stores a user's encryption key pair (public key + password-encrypted private key). */
     int updateUserKeys(int userId, String publicKey, String encryptedPrivateKey);
 
-    /** Chỉ ghi lại private key đã mã hoá trong transaction hiện tại (dùng khi đổi mật khẩu). */
+    /** Rewrites only the encrypted private key inside the current transaction (used on password change). */
     int updateEncryptedPrivateKey(Connection connection, int userId, String encryptedPrivateKey);
 }

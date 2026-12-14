@@ -17,24 +17,31 @@ import org.junit.jupiter.api.Test;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Integration test ChatDao với MariaDB thật: xoá lịch sử cho từng người,
- * xoá tin nhắn chọn lọc, tìm kiếm theo phạm vi và bộ đếm chưa đọc.
- * Chỉ chạy khi {@code CHAT_IT_DB=true}.
+ * ChatDao integration test against a real MariaDB: per-user history clearing,
+ * selected-message deletion, scoped search, and unread counting.
+ * Runs only when {@code CHAT_IT_DB=true}.
  */
 class ChatDaoIntegrationTest {
 
     private final UserDao userDao = new UserDaoImplement();
     private final ChatDao chatDao = new ChatDaoImplement();
+    private final SessionDao sessionDao = new SessionDaoImplement();
 
     private final List<Integer> createdUserIds = new ArrayList<>();
     private final List<Integer> createdConversationIds = new ArrayList<>();
@@ -49,6 +56,9 @@ class ChatDaoIntegrationTest {
     @AfterEach
     void tearDown() {
         SessionContext.signOut();
+        if (createdUserIds.isEmpty() && createdConversationIds.isEmpty()) {
+            return;
+        }
         try (Connection connection = DatabaseConnection.getConnection()) {
             for (int conversationId : createdConversationIds) {
                 execute(connection, "DELETE FROM conversations WHERE conversation_id = ?", conversationId);
@@ -119,7 +129,7 @@ class ChatDaoIntegrationTest {
         int directId = chatDao.createOrOpenDirectConversation(alice, bob);
         createdConversationIds.add(directId);
         assertTrue(chatDao.createGroupConversation("Nhóm tìm kiếm", alice, List.of(bob, carol)));
-        int groupId = chatDao.findConversationsByUserId(alice).stream()
+        int groupId = chatDao.findConversationsByUserId(alice, Instant.now().minus(Duration.ofMinutes(3))).stream()
                 .filter(c -> c.isGroup() && c.name().equals("Nhóm tìm kiếm"))
                 .findFirst().orElseThrow().conversationId();
         createdConversationIds.add(groupId);
@@ -150,19 +160,19 @@ class ChatDaoIntegrationTest {
         assertTrue(chatDao.insertMessage(conversationId, alice, "một"));
         assertTrue(chatDao.insertMessage(conversationId, alice, "hai"));
 
-        int unreadForBob = chatDao.findConversationsByUserId(bob).stream()
+        int unreadForBob = chatDao.findConversationsByUserId(bob, Instant.now().minus(Duration.ofMinutes(3))).stream()
                 .filter(c -> c.conversationId() == conversationId)
                 .findFirst().orElseThrow().unreadCount();
         assertEquals(2, unreadForBob);
 
         assertEquals(2, chatDao.findMessagesByConversationId(conversationId, bob).size());
 
-        int unreadAfterRead = chatDao.findConversationsByUserId(bob).stream()
+        int unreadAfterRead = chatDao.findConversationsByUserId(bob, Instant.now().minus(Duration.ofMinutes(3))).stream()
                 .filter(c -> c.conversationId() == conversationId)
                 .findFirst().orElseThrow().unreadCount();
         assertEquals(0, unreadAfterRead, "đã mở hội thoại thì số chưa đọc về 0");
 
-        int unreadForAlice = chatDao.findConversationsByUserId(alice).stream()
+        int unreadForAlice = chatDao.findConversationsByUserId(alice, Instant.now().minus(Duration.ofMinutes(3))).stream()
                 .filter(c -> c.conversationId() == conversationId)
                 .findFirst().orElseThrow().unreadCount();
         assertEquals(0, unreadForAlice, "tin của chính mình không tính chưa đọc");
@@ -175,7 +185,7 @@ class ChatDaoIntegrationTest {
         int carol = createUser("Carol");
         int dave = createUser("Dave");
         assertTrue(chatDao.createGroupConversation("Nhóm quản lý", alice, List.of(bob, carol)));
-        int groupId = chatDao.findConversationsByUserId(alice).stream()
+        int groupId = chatDao.findConversationsByUserId(alice, Instant.now().minus(Duration.ofMinutes(3))).stream()
                 .filter(c -> c.isGroup() && c.name().equals("Nhóm quản lý"))
                 .findFirst().orElseThrow().conversationId();
         createdConversationIds.add(groupId);
@@ -200,6 +210,8 @@ class ChatDaoIntegrationTest {
                 "thành viên đã bị xoá không gửi tin được nữa");
 
         var members = chatDao.findGroupMembers(groupId);
+        assertEquals(3, members.size(),
+                "số thành viên hiển thị phải là số thật trong DB (Alice, Carol, Dave), không hardcode");
         assertFalse(members.stream().anyMatch(m -> m.userId() == bob));
         assertTrue(members.stream().anyMatch(m -> m.userId() == dave && m.memberRole().equals("ADMIN")));
     }
@@ -215,8 +227,8 @@ class ChatDaoIntegrationTest {
         ChatServiceImplement chatService = new ChatServiceImplement(chatDao);
 
         assertTrue(authService.login(usernameById(aliceId), "password123"));
-        assertTrue(chatService.createGroup("Nhóm mã hoá", List.of(bobId)));
-        int groupId = chatDao.findConversationsByUserId(aliceId).stream()
+        assertTrue(chatService.createGroup("Nhóm mã hoá", List.of(bobId), true));
+        int groupId = chatDao.findConversationsByUserId(aliceId, Instant.now().minus(Duration.ofMinutes(3))).stream()
                 .filter(c -> c.isGroup() && c.name().equals("Nhóm mã hoá"))
                 .findFirst().orElseThrow().conversationId();
         createdConversationIds.add(groupId);
@@ -230,6 +242,10 @@ class ChatDaoIntegrationTest {
                 "DB không được chứa plaintext của tin nhắn nhóm đã mã hoá");
 
         assertTrue(authService.login(usernameById(bobId), "password123"));
+        assertEquals("hello encrypted world", chatService.getConversations().stream()
+                        .filter(c -> c.conversationId() == groupId)
+                        .findFirst().orElseThrow().lastMessage(),
+                "xem trước trong danh sách hội thoại phải đã giải mã, không hiện ciphertext");
         assertTrue(chatService.getMessages(groupId).stream()
                         .anyMatch(m -> "hello encrypted world".equals(m.content())),
                 "Bob đăng nhập và giải mã được tin nhắn nhóm");
@@ -250,6 +266,131 @@ class ChatDaoIntegrationTest {
                 "tin mới sau xoay khoá phải không đọc được với Bob đã bị xoá");
         assertFalse(chatService.removeGroupMember(groupId, aliceId),
                 "Bob không còn là admin/thành viên nên không xoá được ai nữa");
+    }
+
+    @Test
+    void plainGroupChoiceCreatesPlaintextGroupEvenWithKeyedMembers() {
+        AuthServiceImplement authService = newAuthService();
+        int aliceId = registerWithKeys(authService, "Plain Alice");
+        int bobId = registerWithKeys(authService, "Plain Bob");
+        ChatServiceImplement chatService = new ChatServiceImplement(chatDao);
+        assertTrue(authService.login(usernameById(aliceId), "password123"));
+
+        assertTrue(chatService.createGroup("Nhóm thường chủ động", List.of(bobId), false));
+        int groupId = createdGroupId(aliceId, "Nhóm thường chủ động");
+        assertFalse(chatDao.findEncryptionInfo(groupId).encrypted(),
+                "user chose plain: group must stay unencrypted even though members have keys");
+
+        chatService.sendMessage(groupId, "plain stored text");
+        assertTrue(rawMessageContents(groupId).stream().anyMatch(c -> c.contains("plain stored text")),
+                "plain group stores plaintext in DB (server-readable, never advertised as E2EE)");
+    }
+
+    @Test
+    void encryptedGroupChoiceWithKeylessMemberFailsAndCreatesNothing() {
+        AuthServiceImplement authService = newAuthService();
+        int aliceId = registerWithKeys(authService, "Strict Alice");
+        int carolId = createUser("Keyless Carol");
+        ChatServiceImplement chatService = new ChatServiceImplement(chatDao);
+        assertTrue(authService.login(usernameById(aliceId), "password123"));
+
+        assertFalse(chatService.createGroup("Nhóm E2EE thiếu khoá", List.of(carolId), true),
+                "E2EE choice must fail outright when a member has no public key");
+        assertTrue(chatDao.findConversationsByUserId(
+                        aliceId, Instant.now().minus(Duration.ofMinutes(3))).stream()
+                        .noneMatch(c -> c.name().equals("Nhóm E2EE thiếu khoá")),
+                "failed E2EE creation must not leave a downgraded plain group behind");
+    }
+
+    @Test
+    void plainGroupMembershipChangesWorkWithoutKeys() {
+        AuthServiceImplement authService = newAuthService();
+        int aliceId = registerWithKeys(authService, "PlainAdd Alice");
+        int carolId = createUser("Plain Carol");
+        int daveId = createUser("Plain Dave");
+        ChatServiceImplement chatService = new ChatServiceImplement(chatDao);
+        assertTrue(authService.login(usernameById(aliceId), "password123"));
+
+        assertTrue(chatService.createGroup("Nhóm thường thành viên", List.of(carolId), false));
+        int groupId = createdGroupId(aliceId, "Nhóm thường thành viên");
+
+        assertTrue(chatService.addGroupMembers(groupId, List.of(daveId)));
+        assertTrue(chatService.removeGroupMember(groupId, carolId));
+
+        var memberIds = chatDao.findGroupMembers(groupId).stream()
+                .map(m -> m.userId()).sorted().toList();
+        assertEquals(List.of(aliceId, daveId).stream().sorted().toList(), memberIds);
+        assertFalse(chatDao.findEncryptionInfo(groupId).encrypted());
+    }
+
+    @Test
+    void encryptedGroupRejectsKeylessAddedMemberAndStaysEncrypted() {
+        AuthServiceImplement authService = newAuthService();
+        int aliceId = registerWithKeys(authService, "EncAdd Alice");
+        int bobId = registerWithKeys(authService, "EncAdd Bob");
+        int carolId = createUser("Keyless Added Carol");
+        ChatServiceImplement chatService = new ChatServiceImplement(chatDao);
+        assertTrue(authService.login(usernameById(aliceId), "password123"));
+
+        assertTrue(chatService.createGroup("Nhóm E2EE thêm thành viên", List.of(bobId), true));
+        int groupId = createdGroupId(aliceId, "Nhóm E2EE thêm thành viên");
+
+        assertFalse(chatService.addGroupMembers(groupId, List.of(carolId)),
+                "adding a keyless member to an E2EE group must fail, not downgrade");
+        assertTrue(chatDao.findEncryptionInfo(groupId).encrypted());
+        assertFalse(chatDao.findGroupMembers(groupId).stream().anyMatch(m -> m.userId() == carolId));
+    }
+
+    @Test
+    void plainGroupLateMemberSeesHistoryFromBeforeJoining() {
+        int alice = createUser("Hist Alice");
+        int bob = createUser("Hist Bob");
+        int carol = createUser("Hist Carol");
+        assertTrue(chatDao.createGroupConversation("Nhóm thường lịch sử", alice, List.of(bob)));
+        int groupId = createdGroupId(alice, "Nhóm thường lịch sử");
+
+        assertTrue(chatDao.insertMessage(groupId, alice, "before carol joined"));
+        assertTrue(chatDao.addGroupMembers(groupId, alice, List.of(carol), java.util.Map.of()));
+
+        var carolMessages = chatDao.findMessagesByConversationId(groupId, carol);
+        assertTrue(carolMessages.stream().anyMatch(m -> m.content().equals("before carol joined")),
+                "plain group: a late member must see messages from before joining");
+        assertTrue(chatDao.searchMessages(carol, "before carol", groupId).stream()
+                        .anyMatch(h -> h.content().contains("before carol joined")),
+                "plain group search must follow the same visibility rule");
+    }
+
+    @Test
+    void encryptedGroupLateMemberStillCannotSeeBeforeJoining() {
+        AuthServiceImplement authService = newAuthService();
+        int aliceId = registerWithKeys(authService, "Hist Enc Alice");
+        int bobId = registerWithKeys(authService, "Hist Enc Bob");
+        int carolId = registerWithKeys(authService, "Hist Enc Carol");
+        ChatServiceImplement chatService = new ChatServiceImplement(chatDao);
+        assertTrue(authService.login(usernameById(aliceId), "password123"));
+
+        assertTrue(chatService.createGroup("Nhóm E2EE lịch sử", List.of(bobId), true));
+        int groupId = createdGroupId(aliceId, "Nhóm E2EE lịch sử");
+        chatService.sendMessage(groupId, "before carol secret");
+
+        assertTrue(chatService.addGroupMembers(groupId, List.of(carolId)));
+        assertTrue(authService.login(usernameById(carolId), "password123"));
+        var carolMessages = chatService.getMessages(groupId);
+        assertTrue(carolMessages.stream().noneMatch(m -> m.content().equals("before carol secret")),
+                "E2EE group: pre-join messages stay invisible to a late member (no old key)");
+
+        SessionContext.signIn(aliceId, usernameById(aliceId), 778L);
+        chatService.sendMessage(groupId, "after carol joined");
+        assertTrue(authService.login(usernameById(carolId), "password123"));
+        assertTrue(chatService.getMessages(groupId).stream()
+                        .anyMatch(m -> m.content().equals("after carol joined")),
+                "E2EE group: messages after joining are visible and decrypted");
+    }
+
+    private AuthServiceImplement newAuthService() {
+        return new AuthServiceImplement(userDao, new SessionDaoImplement(),
+                new PasswordResetRequestDaoImplement(), new JdbcTransactionManager(),
+                (email, temporaryPassword) -> { }, java.time.Clock.systemUTC());
     }
 
     private int registerWithKeys(AuthServiceImplement authService, String fullName) {
@@ -293,6 +434,185 @@ class ChatDaoIntegrationTest {
             throw new AssertionError(e);
         }
         return contents;
+    }
+
+    @Test
+    void conversationOnlineStatusReflectsRecentLastSeen() {
+        int alice = createUser("Alice");
+        int bob = createUser("Bob");
+        int conversationId = chatDao.createOrOpenDirectConversation(alice, bob);
+        createdConversationIds.add(conversationId);
+        Instant now = Instant.now();
+        long bobSessionId = sessionDao.createSession(bob, now.minus(Duration.ofMinutes(1)));
+
+        var recentView = chatDao.findConversationsByUserId(
+                alice, now.minus(Duration.ofMinutes(3)));
+        assertTrue(recentView.stream()
+                        .filter(c -> c.conversationId() == conversationId)
+                        .findFirst().orElseThrow().isOnline(),
+                "Bob có last_seen trong 3 phút gần nhất thì hội thoại hiện online");
+
+        sessionDao.touch(bobSessionId, now.minus(Duration.ofMinutes(10)));
+        var staleView = chatDao.findConversationsByUserId(
+                alice, now.minus(Duration.ofMinutes(3)));
+        assertFalse(staleView.stream()
+                        .filter(c -> c.conversationId() == conversationId)
+                        .findFirst().orElseThrow().isOnline(),
+                "last_seen 10 phút trước thì offline dù session chưa logout");
+    }
+
+    @Test
+    void lastAdminCannotDemoteSelfUntilAdminIsTransferred() {
+        int alice = createUser("Alice");
+        int bob = createUser("Bob");
+        assertTrue(chatDao.createGroupConversation("Nhóm chuyển quyền", alice, List.of(bob)));
+        int groupId = createdGroupId(alice, "Nhóm chuyển quyền");
+
+        assertFalse(chatDao.setGroupMemberAdmin(groupId, alice, alice, false),
+                "admin duy nhất không tự hạ quyền được");
+        assertFalse(chatDao.removeGroupMember(groupId, alice, alice, java.util.Map.of()),
+                "admin duy nhất không tự xoá/rời khỏi nhóm được (DAO chặn tự xoá, chưa có luồng leave nào khác)");
+        assertFalse(chatDao.removeGroupMember(groupId, bob, alice, java.util.Map.of()),
+                "thành viên thường không xoá được admin duy nhất");
+        assertTrue(chatDao.setGroupMemberAdmin(groupId, alice, bob, true));
+        assertTrue(chatDao.setGroupMemberAdmin(groupId, alice, alice, false),
+                "sau khi đã chuyển quyền cho Bob thì Alice hạ quyền được");
+
+        assertFalse(chatDao.setGroupMemberAdmin(groupId, bob, bob, false),
+                "Bob giờ là admin duy nhất nên không tự hạ quyền được nữa");
+        assertFalse(chatDao.removeGroupMember(groupId, alice, bob, java.util.Map.of()),
+                "Alice không còn admin nên không xoá được Bob");
+        var members = chatDao.findGroupMembers(groupId);
+        assertEquals(1, members.stream().filter(m -> m.memberRole().equals("ADMIN")).count());
+        assertEquals(bob, members.stream()
+                .filter(m -> m.memberRole().equals("ADMIN")).findFirst().orElseThrow().userId());
+    }
+
+    @Test
+    void concurrentDemotionOfTwoAdminsLeavesExactlyOneAdmin() throws Exception {
+        int alice = createUser("Alice");
+        int bob = createUser("Bob");
+        assertTrue(chatDao.createGroupConversation("Nhóm đua quyền", alice, List.of(bob)));
+        int groupId = createdGroupId(alice, "Nhóm đua quyền");
+        assertTrue(chatDao.setGroupMemberAdmin(groupId, alice, bob, true));
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            var aliceDemotes = executor.submit(() -> {
+                start.await();
+                return chatDao.setGroupMemberAdmin(groupId, alice, alice, false);
+            });
+            var bobDemotes = executor.submit(() -> {
+                start.await();
+                return chatDao.setGroupMemberAdmin(groupId, bob, bob, false);
+            });
+            start.countDown();
+
+            boolean aliceResult = aliceDemotes.get(30, TimeUnit.SECONDS);
+            boolean bobResult = bobDemotes.get(30, TimeUnit.SECONDS);
+
+            assertTrue(aliceResult ^ bobResult,
+                    "hai admin đồng thời tự hạ quyền: chỉ một người hạ được, người còn lại bị chặn");
+        } finally {
+            executor.shutdownNow();
+        }
+
+        var members = chatDao.findGroupMembers(groupId);
+        assertEquals(1, members.stream().filter(m -> m.memberRole().equals("ADMIN")).count(),
+                "nhóm không bao giờ mất hết admin khi hai admin đua nhau hạ quyền");
+    }
+
+    @Test
+    void assignAdminRequiresActiveMembership() {
+        int alice = createUser("Alice");
+        int bob = createUser("Bob");
+        int outsider = createUser("Outsider");
+        assertTrue(chatDao.createGroupConversation("Nhóm kiểm quyền", alice, List.of(bob)));
+        int groupId = createdGroupId(alice, "Nhóm kiểm quyền");
+
+        assertFalse(chatDao.setGroupMemberAdmin(groupId, alice, outsider, true),
+                "không gán admin được cho người chưa tham gia nhóm");
+
+        assertTrue(chatDao.removeGroupMember(groupId, alice, bob, java.util.Map.of()));
+        assertFalse(chatDao.setGroupMemberAdmin(groupId, alice, bob, true),
+                "không gán admin được cho thành viên đã bị xoá khỏi nhóm");
+    }
+
+    @Test
+    void groupWithoutAnyAdminStaysBrickedUntilGuardedRecovery() throws Exception {
+        int alice = createUser("Alice");
+        int bob = createUser("Bob");
+        assertTrue(chatDao.createGroupConversation("Nhóm mồ côi", alice, List.of(bob)));
+        int groupId = createdGroupId(alice, "Nhóm mồ côi");
+
+        // Simulate pre-fix legacy data: the last admin demoted themselves, leaving zero admins.
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            execute(connection,
+                    "UPDATE conversation_members SET member_role = 'MEMBER' "
+                            + "WHERE conversation_id = ? AND member_role = 'ADMIN'",
+                    groupId);
+        }
+        assertEquals(0, chatDao.findGroupMembers(groupId).stream()
+                .filter(m -> m.memberRole().equals("ADMIN")).count());
+
+        // No normal app path may resurrect admin rights: only a group admin can assign
+        // admin, and nobody qualifies any more, so the group stays bricked until an
+        // out-of-band DBA recovery (below) runs. Self-promotion must NOT be allowed.
+        assertFalse(chatDao.setGroupMemberAdmin(groupId, alice, alice, true),
+                "nhóm đã mất hết admin: thành viên không tự phong admin qua luồng thường được");
+        assertFalse(chatDao.setGroupMemberAdmin(groupId, alice, bob, true));
+        assertFalse(chatDao.removeGroupMember(groupId, alice, bob, java.util.Map.of()),
+                "nhóm đã mất hết admin: không xoá được thành viên vì không còn ai có quyền");
+
+        // Proposed recovery procedure (manual DBA step, NOT app code): inside one
+        // transaction, lock the conversation row, promote the earliest-joined active
+        // member, guarded by NOT EXISTS so re-running it can never create a second
+        // admin or override a healthy group.
+        int recovered;
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                try (PreparedStatement lock = connection.prepareStatement(
+                        "SELECT 1 FROM conversations WHERE conversation_id = ? FOR UPDATE")) {
+                    lock.setInt(1, groupId);
+                    assertTrue(lock.executeQuery().next());
+                }
+                try (PreparedStatement stmt = connection.prepareStatement(
+                        "UPDATE conversation_members cm SET cm.member_role = 'ADMIN' "
+                                + "WHERE cm.conversation_id = ? AND cm.left_at IS NULL "
+                                + "AND NOT EXISTS (SELECT 1 FROM conversation_members a "
+                                + "WHERE a.conversation_id = ? AND a.member_role = 'ADMIN' AND a.left_at IS NULL) "
+                                + "ORDER BY cm.joined_at ASC, cm.user_id ASC LIMIT 1")) {
+                    stmt.setInt(1, groupId);
+                    stmt.setInt(2, groupId);
+                    recovered = stmt.executeUpdate();
+                }
+                connection.commit();
+            } catch (SQLException e) {
+                connection.rollback();
+                throw e;
+            }
+        }
+        assertEquals(1, recovered, "khôi phục chỉ phong đúng một admin");
+        var members = chatDao.findGroupMembers(groupId);
+        assertEquals(1, members.stream().filter(m -> m.memberRole().equals("ADMIN")).count());
+        assertEquals(alice, members.stream()
+                        .filter(m -> m.memberRole().equals("ADMIN")).findFirst().orElseThrow().userId(),
+                "người tham gia sớm nhất (người tạo nhóm) được khôi phục làm admin");
+
+        // Normal flows resume after recovery: the restored admin can transfer rights.
+        assertTrue(chatDao.setGroupMemberAdmin(groupId, alice, bob, true));
+        assertTrue(chatDao.setGroupMemberAdmin(groupId, alice, alice, false));
+    }
+
+    private int createdGroupId(int creatorId, String groupName) {
+        int groupId = chatDao.findConversationsByUserId(
+                        creatorId, Instant.now().minus(Duration.ofMinutes(3))).stream()
+                .filter(c -> c.isGroup() && c.name().equals(groupName))
+                .findFirst().orElseThrow().conversationId();
+        createdConversationIds.add(groupId);
+        return groupId;
     }
 
     // ---------------------------------------------------------------- helpers

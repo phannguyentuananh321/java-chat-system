@@ -25,9 +25,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Kiểm chứng Phase 1 ở tầng service với DAO giả lập: identity lấy từ
- * SessionContext (không còn cứng user 2), phiên chưa xác minh phải báo lỗi
- * tường minh thay vì trả rỗng/false âm thầm, và điều kiện báo cáo spam.
+ * Phase 1 service-layer verification with fake DAOs: identity comes from
+ * SessionContext (no more hardcoded user 2), unverified sessions must error
+ * explicitly instead of silently returning empty/false, plus the spam condition.
  */
 class FriendChatPhase1Test {
 
@@ -145,7 +145,7 @@ class FriendChatPhase1Test {
     void createGroupUsesSessionUserAsCreator() {
         SessionContext.signIn(7, "alice", 99L);
 
-        assertTrue(chatService.createGroup("Nhóm học tập", List.of(8, 9)));
+        assertTrue(chatService.createGroup("Nhóm học tập", List.of(8, 9), false));
         assertEquals(7, chatDao.lastGroupCreatorId.get());
     }
 
@@ -250,7 +250,7 @@ class FriendChatPhase1Test {
         final AtomicInteger directCalls = new AtomicInteger();
 
         @Override
-        public List<DummyUserData.DummyContact> findConversationsByUserId(int userId) {
+        public List<DummyUserData.DummyContact> findConversationsByUserId(int userId, java.time.Instant onlineSince) {
             lastConversationsUserId.set(userId);
             return List.of();
         }

@@ -4,10 +4,10 @@ import java.sql.Connection;
 import java.sql.SQLException;
 
 /**
- * Nguồn mở connection cho {@link JdbcTransactionManager}.
+ * Connection source for {@link JdbcTransactionManager}.
  *
- * <p>Tách ra để unit test có thể cấp một connection giả và kiểm soát được
- * tình huống rollback thất bại.</p>
+ * <p>Extracted so unit tests can supply a fake connection and control
+ * the rollback-failure scenario.</p>
  */
 @FunctionalInterface
 public interface ConnectionFactory {

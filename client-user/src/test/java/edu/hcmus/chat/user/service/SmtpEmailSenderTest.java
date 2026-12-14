@@ -15,9 +15,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Kiểm chứng {@link SmtpEmailSender} gửi thư thật qua giao thức SMTP tới
- * GreenMail (máy chủ thư giả lập trong tiến trình test), không phải bằng
- * cách tự dựng SMTP server giả.
+ * Verifies {@link SmtpEmailSender} sends real protocol-level SMTP mail to
+ * GreenMail (an in-process test mail server), not by
+ * hand-rolling a fake SMTP server.
  */
 class SmtpEmailSenderTest {
 
@@ -66,9 +66,9 @@ class SmtpEmailSenderTest {
     }
 
     private static String extractText(MimeMessage message) throws Exception {
-        // GreenMail trả MimeMessage của javax.mail trong khi sender dùng
-        // Jakarta Mail: đọc raw bytes rồi parse lại bằng Jakarta để lấy nội
-        // dung đã giải mã, tránh xung đột DataContentHandler hai thế hệ API.
+        // GreenMail returns javax.mail MimeMessages while the sender uses
+        // Jakarta Mail: read raw bytes and re-parse with Jakarta to obtain the
+        // decoded content, avoiding cross-generation DataContentHandler conflicts.
         var rawOut = new java.io.ByteArrayOutputStream();
         message.writeTo(rawOut);
         byte[] raw = rawOut.toByteArray();

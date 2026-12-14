@@ -25,10 +25,10 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * Integration test optimistic locking với MySQL/MariaDB thật.
+ * Optimistic-locking integration test against a real MySQL/MariaDB.
  *
- * <p>Chỉ chạy khi {@code CHAT_IT_DB=true} và schema đã được nạp. Mô phỏng hai
- * thiết bị cùng đọc một hồ sơ rồi lưu lần lượt.</p>
+ * <p>Runs only when {@code CHAT_IT_DB=true} and the schema is loaded. Simulates two
+ * devices reading one profile and saving in turn.</p>
  */
 class UserProfileServiceMySqlIntegrationTest {
 
@@ -85,9 +85,9 @@ class UserProfileServiceMySqlIntegrationTest {
         assertEquals(0, deviceB.version());
 
         assertEquals(ProfileUpdateResult.SUCCESS, service.updateCurrentProfile(
-                deviceA.version(), "Device A", "Ha Noi", null, GenderType.FEMALE));
+                deviceA.version(), "Device A", deviceA.email(), "Ha Noi", null, GenderType.FEMALE));
         assertEquals(ProfileUpdateResult.STALE_DATA, service.updateCurrentProfile(
-                deviceB.version(), "Device B", "Da Nang", null, GenderType.MALE));
+                deviceB.version(), "Device B", deviceB.email(), "Da Nang", null, GenderType.MALE));
 
         UserProfile saved = service.getCurrentProfile().orElseThrow();
         assertEquals("Device A", saved.fullName());
@@ -100,12 +100,12 @@ class UserProfileServiceMySqlIntegrationTest {
     void staleUpdateReleasesRowLockSoAnotherWriterCanProceed() throws SQLException {
         UserProfile current = service.getCurrentProfile().orElseThrow();
         assertEquals(ProfileUpdateResult.SUCCESS, service.updateCurrentProfile(
-                current.version(), "First Writer", "", null, GenderType.OTHER));
+                current.version(), "First Writer", current.email(), "", null, GenderType.OTHER));
         assertEquals(ProfileUpdateResult.STALE_DATA, service.updateCurrentProfile(
-                current.version(), "Second Writer", "", null, GenderType.OTHER));
+                current.version(), "Second Writer", current.email(), "", null, GenderType.OTHER));
 
-        // Nếu transaction của lần STALE_DATA còn giữ khoá, câu UPDATE dưới đây
-        // sẽ chờ tới timeout thay vì trả 1 ngay.
+        // If the STALE_DATA transaction still held its lock, the UPDATE below
+        // would block until timeout instead of returning 1 immediately.
         try (Connection connection = DatabaseConnection.getConnection();
              PreparedStatement statement = connection.prepareStatement(
                      "UPDATE users SET full_name = ?, version = version + 1 "
@@ -125,7 +125,7 @@ class UserProfileServiceMySqlIntegrationTest {
         UserProfile current = service.getCurrentProfile().orElseThrow();
 
         assertEquals(ProfileUpdateResult.SUCCESS, service.updateCurrentProfile(
-                current.version(), current.fullName(), current.address(),
+                current.version(), current.fullName(), current.email(), current.address(),
                 current.dateOfBirth(), current.gender()));
 
         UserProfile after = service.getCurrentProfile().orElseThrow();
@@ -138,7 +138,42 @@ class UserProfileServiceMySqlIntegrationTest {
         UserProfile current = service.getCurrentProfile().orElseThrow();
 
         assertEquals(ProfileUpdateResult.INVALID_INPUT, service.updateCurrentProfile(
-                current.version(), "Future Person", "", LocalDate.now().plusDays(1), GenderType.OTHER));
+                current.version(), "Future Person", current.email(), "", LocalDate.now().plusDays(1), GenderType.OTHER));
         assertEquals(0, service.getCurrentProfile().orElseThrow().version());
+    }
+
+    @Test
+    void updateEmailSucceedsAndDuplicateEmailIsRejected() throws SQLException {
+        UserProfile current = service.getCurrentProfile().orElseThrow();
+        String newEmail = "pf_changed_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10)
+                + "@example.com";
+
+        assertEquals(ProfileUpdateResult.SUCCESS, service.updateCurrentProfile(
+                current.version(), current.fullName(), newEmail, current.address(),
+                current.dateOfBirth(), current.gender()));
+        UserProfile afterEmailChange = service.getCurrentProfile().orElseThrow();
+        assertEquals(newEmail, afterEmailChange.email());
+        assertEquals(current.version() + 1, afterEmailChange.version());
+
+        String otherUsername = "pf_other_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        String otherEmail = otherUsername + "@example.com";
+        userDao.insertUser(new User(0, otherUsername, "Other", otherEmail, "",
+                        LocalDate.of(2000, 1, 1), GenderType.OTHER, AccountStatus.ACTIVE, UserRole.USER),
+                "$2a$04$integrationtesthash000000000000000000000000000000");
+        int otherUserId = userDao.findByUsername(otherUsername).orElseThrow().userId();
+        try {
+            assertEquals(ProfileUpdateResult.EMAIL_EXISTS, service.updateCurrentProfile(
+                    afterEmailChange.version(), afterEmailChange.fullName(), otherEmail,
+                    afterEmailChange.address(), afterEmailChange.dateOfBirth(), afterEmailChange.gender()));
+            assertEquals(newEmail, service.getCurrentProfile().orElseThrow().email(),
+                    "email bị trùng phải bị từ chối và giữ nguyên email hiện tại trong DB");
+        } finally {
+            try (Connection connection = DatabaseConnection.getConnection();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "DELETE FROM users WHERE user_id = ?")) {
+                statement.setInt(1, otherUserId);
+                statement.executeUpdate();
+            }
+        }
     }
 }

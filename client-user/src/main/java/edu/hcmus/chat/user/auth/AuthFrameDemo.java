@@ -5,8 +5,8 @@ import edu.hcmus.chat.common.ui.Theme;
 import javax.swing.*;
 
 /**
- * Runner chạy độc lập kiểm thử và chụp ảnh màn hình cho AuthFrame.
- * Người phụ trách: Thành viên B (Người dùng)
+ * Standalone runner to test AuthFrame and capture report screenshots.
+ * Owner: Member B (User subsystem)
  */
 public class AuthFrameDemo {
 

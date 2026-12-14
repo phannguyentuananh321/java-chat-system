@@ -5,15 +5,15 @@ import java.time.Instant;
 import java.util.Optional;
 
 /**
- * Truy cập bảng {@code password_reset_requests}: mỗi yêu cầu khởi tạo lại
- * mật khẩu lưu BCrypt hash của mật khẩu tạm đang chờ kích hoạt cùng lịch sử
- * yêu cầu để đếm rate-limit. Bảng này vừa giữ yêu cầu đang chờ vừa là lịch
- * sử, nên dọn dẹp chỉ xoá bản ghi cũ hơn {@code RESET_HISTORY_RETENTION},
- * không xoá theo hạn kích hoạt.
+ * Accesses the {@code password_reset_requests} table: each reset request
+ * stores the BCrypt hash of the temporary password awaiting activation plus request history
+ * for rate-limit counting. This table holds both pending requests and history,
+ * so cleanup deletes only records older than {@code RESET_HISTORY_RETENTION},
+ * never by activation expiry.
  */
 public interface PasswordResetRequestDao {
 
-    /** Chèn một yêu cầu chờ kích hoạt mới và trả `request_id` sinh ra. */
+    /** Inserts a new pending activation request and returns its generated `request_id`. */
     long insertPending(Connection connection, int userId, String pendingPasswordHash,
                        Instant requestedAt, Instant expiresAt);
 

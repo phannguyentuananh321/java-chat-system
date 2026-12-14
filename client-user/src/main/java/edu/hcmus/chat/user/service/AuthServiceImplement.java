@@ -83,7 +83,7 @@ public class AuthServiceImplement implements AuthService {
             }
 
             User user = maybeUser.get();
-            // Chỉ trạng thái ACTIVE mới được đăng nhập, không chỉ loại trừ LOCKED.
+            // Only ACTIVE accounts may log in, not merely non-LOCKED ones.
             if (user.accountStatus() != AccountStatus.ACTIVE) {
                 return false;
             }
@@ -101,11 +101,11 @@ public class AuthServiceImplement implements AuthService {
     }
 
     /**
-     * Nạp khoá riêng đã giải mã vào bộ nhớ sau đăng nhập thành công. Tài khoản
-     * cũ chưa có cặp khoá (hoặc mật khẩu vừa bị đặt lại qua email khiến khoá cũ
-     * không mở được nữa) sẽ được sinh cặp khoá mới và lưu lại; lịch sử nhóm đã
-     * mã hoá bằng khoá cũ khi đó không đọc được nữa — giới hạn cố hữu của E2EE
-     * không có khôi phục khoá, không ảnh hưởng đăng nhập/chat thường.
+     * Loads the decrypted private key into memory after a successful login. Accounts
+     * without a key pair yet (or whose password was just reset, making the old key
+     * undecryptable) get a fresh key pair generated and stored; encrypted group history
+     * under the old key then becomes unreadable — an inherent E2EE limitation
+     * with no key recovery; plain login/chat are unaffected.
      */
     private void unlockPrivateKeyFor(User user, String password) {
         try {
@@ -131,9 +131,9 @@ public class AuthServiceImplement implements AuthService {
     @Override
     public boolean register(String username, String password, String fullName, String email, String address,
                             LocalDate dateOfBirth, GenderType gender) {
-        // Kiểm tra tại Service trước khi chạm DB/BCrypt: username đúng định
-        // dạng, mật khẩu đạt chính sách dùng chung, họ tên không rỗng, email
-        // đúng định dạng cơ bản. Mật khẩu không trim trước khi kiểm tra.
+        // Validate at the Service layer before touching DB/BCrypt: username format,
+        // shared password policy, non-blank full name, properly formatted email.
+        // Passwords are never trimmed before checking.
         if (!InputValidator.isValidUsername(username) || !PasswordPolicy.isValid(password)
                 || InputValidator.isBlank(fullName) || !InputValidator.isValidEmail(email)) {
             return false;
@@ -168,8 +168,8 @@ public class AuthServiceImplement implements AuthService {
 
         String passwordHash = BCrypt.hashpw(password, BCrypt.gensalt(BCRYPT_ROUNDS));
         try {
-            // Không kiểm tra trước: UNIQUE constraint ở CSDL xử lý cả trường hợp
-            // hai người cùng đăng ký một email tại cùng thời điểm.
+            // No pre-check: the DB UNIQUE constraint also handles the case of
+            // two people registering the same email at the same moment.
             userDao.insertUser(newUser, passwordHash);
             return true;
         } catch (DuplicateKeyException e) {
@@ -189,7 +189,7 @@ public class AuthServiceImplement implements AuthService {
         try {
             Optional<User> maybeUser = userDao.findByEmail(normalizedEmail);
             if (maybeUser.isEmpty()) {
-                // Không tiết lộ email có tồn tại hay không.
+                // Never reveals whether the email exists.
                 return true;
             }
 
@@ -204,10 +204,10 @@ public class AuthServiceImplement implements AuthService {
             String temporaryPassword = PASSWORD_GENERATOR.generate();
             String pendingPasswordHash = BCrypt.hashpw(temporaryPassword, BCrypt.gensalt(BCRYPT_ROUNDS));
 
-            // Transaction 1 (commit trước khi gửi mail, không giữ lock lúc chờ
-            // SMTP): kiểm tra rate limit dưới khoá dòng user, vô hiệu hoá các
-            // yêu cầu chờ cũ và lưu hash của mật khẩu tạm đang chờ kích hoạt.
-            // Mật khẩu cũ vẫn hiệu lực cho tới khi kích hoạt ở transaction 2.
+            // Transaction 1 (commits before sending mail, holding no lock while
+            // SMTP runs): rate-limit check under the user-row lock, invalidate stale
+            // pending requests, and store the pending temporary password's hash.
+            // The old password stays valid until activation in transaction 2.
             Long pendingRequestId = transactionManager.inTransaction(connection -> {
                 userDao.findByIdForUpdate(connection, user.userId())
                         .orElseThrow(() -> new DataAccessException("Người dùng không còn tồn tại"));
@@ -233,10 +233,10 @@ public class AuthServiceImplement implements AuthService {
             try {
                 emailSender.sendTemporaryPassword(user.email(), temporaryPassword);
             } catch (Exception deliveryError) {
-                // SMTP lỗi hoặc timeout (kể cả khi mail có thể đã lọt được
-                // tới máy chủ): coi như chưa gửi được, vô hiệu hoá yêu cầu
-                // chờ và giữ nguyên mật khẩu cũ. Tuyệt đối không báo thành
-                // công khi chưa có bằng chứng SMTP chấp nhận thư.
+                // SMTP error or timeout (even if the mail may have slipped through
+                // to the server): treat as not sent, invalidate the pending request
+                // and keep the old password. Never report success
+                // without proof the SMTP server accepted the message.
                 try {
                     resetRequestDao.invalidateById(pendingRequestId, clock.instant());
                 } catch (DataAccessException invalidateError) {
@@ -246,9 +246,9 @@ public class AuthServiceImplement implements AuthService {
                 return false;
             }
 
-            // Transaction 2: chỉ kích hoạt khi yêu cầu chờ còn hiệu lực và
-            // chưa bị thay thế/vô hiệu hoá; đổi mật khẩu, đóng mọi phiên và
-            // tiêu thụ yêu cầu nằm trong cùng một transaction.
+            // Transaction 2: activates only if the pending request is still valid and
+            // not superseded/invalidated; password change, session closing and
+            // pending consumption happen in this single transaction.
             Instant activationTime = clock.instant();
             boolean activated = transactionManager.inTransaction(connection -> {
                 Optional<PasswordResetRequestDao.PendingReset> maybePending =
@@ -277,7 +277,7 @@ public class AuthServiceImplement implements AuthService {
             });
             return activated;
         } catch (DataAccessException e) {
-            // Transaction đã rollback: mật khẩu và phiên giữ nguyên trạng thái cũ.
+            // Transaction rolled back: password and sessions keep their previous state.
             return false;
         }
     }
@@ -295,8 +295,8 @@ public class AuthServiceImplement implements AuthService {
             return false;
         }
 
-        // Việc xác minh phiên thuộc đúng tài khoản được thực hiện bên trong
-        // transaction của changePassword(...) để tránh TOCTOU.
+        // Session ownership verification happens inside the changePassword
+        // transaction to avoid TOCTOU.
         return changePassword(currentUsername, oldPassword, newPassword, sessionId);
     }
 
@@ -338,16 +338,16 @@ public class AuthServiceImplement implements AuthService {
                     return false;
                 }
 
-                // Cập nhật mật khẩu trước, rồi mới thu hồi phiên khác. Nếu một trong
-                // hai bước lỗi, transaction rollback nên phiên không bị thu hồi oan.
+                // Update the password first, then revoke other sessions. If either
+                // step fails, rollback prevents wrongful session revocation.
                 int updated = userDao.updatePasswordByUserId(connection, user.userId(), newPasswordHash, false);
                 if (updated != 1) {
                     throw new DataAccessException("Không cập nhật được mật khẩu, huỷ transaction");
                 }
 
-                // Mã hoá lại khoá riêng bằng mật khẩu mới trong cùng transaction
-                // để lần đăng nhập sau vẫn mở được khoá; lỗi ở bước này rollback
-                // cả việc đổi mật khẩu thay vì để khoá riêng bị khoá theo mật khẩu cũ.
+                // Re-encrypt the private key with the new password in the same transaction
+                // so the next login can still unlock it; failure here rolls back
+                // the whole password change instead of stranding the key under the old password.
                 var privateKey = UserKeyHolder.getPrivateKey(user.userId());
                 if (privateKey != null && user.encryptedPrivateKey() != null && !user.encryptedPrivateKey().isBlank()) {
                     try {
@@ -384,9 +384,9 @@ public class AuthServiceImplement implements AuthService {
 
     @Override
     public LogoutResult logout(long sessionId) {
-        // Chỉ xoá trạng thái cục bộ nếu phiên cần đóng vẫn là phiên hiện tại.
-        // Tránh trường hợp tác vụ thu hồi chạy nền kết thúc muộn và đăng xuất
-        // nhầm một phiên mới vừa đăng nhập.
+        // Clear local state only if the session to close is still the current one.
+        // Prevents a late-finishing background revocation from signing out
+        // a newly logged-in session by mistake.
         Integer userId = SessionContext.currentUserId();
         boolean signedOut = SessionContext.signOutIfCurrent(sessionId);
         if (signedOut && userId != null) {
@@ -419,12 +419,12 @@ public class AuthServiceImplement implements AuthService {
     }
 
     /**
-     * Xác minh phiên {@code expectedSessionId}. Trả {@code SUPERSEDED} ngay khi
-     * phiên hiện tại đã khác, trước khi chạm CSDL hay {@link SessionContext},
-     * để worker nền của phiên cũ không thể tác động phiên mới.
+     * Verifies session {@code expectedSessionId}. Returns {@code SUPERSEDED} immediately when
+     * the current session differs, before touching the DB or {@link SessionContext},
+     * so a stale session's background worker cannot affect the new session.
      *
-     * <p>Trả {@code UNVERIFIABLE} khi không đọc/ghi được CSDL; khi đó cố ý
-     * <b>không</b> {@code signOut()} để monitor còn thử lại.</p>
+     * <p>Returns {@code UNVERIFIABLE} when the DB cannot be read/written; deliberately
+     * does <b>not</b> {@code signOut()} so the monitor can retry.</p>
      */
     private SessionValidationResult checkSession(long expectedSessionId, boolean touch) {
         if (expectedSessionId <= 0) {
@@ -449,7 +449,7 @@ public class AuthServiceImplement implements AuthService {
                 return SessionValidationResult.EXPIRED;
             }
 
-            // Phiên có thể đã bị logout/đăng nhập lại trong lúc đọc CSDL.
+            // The session may have been logged out/replaced while reading the DB.
             if (SessionContext.currentSessionId() != expectedSessionId) {
                 return SessionValidationResult.SUPERSEDED;
             }
@@ -459,8 +459,8 @@ public class AuthServiceImplement implements AuthService {
             }
             return SessionValidationResult.VALID;
         } catch (DataAccessException e) {
-            // Chưa biết phiên còn hiệu lực hay không; caller theo dõi và
-            // fail-safe nếu tình trạng kéo dài.
+            // Validity is unknown yet; the caller tracks this and
+            // fails safe if it persists.
             return SessionValidationResult.UNVERIFIABLE;
         }
     }
@@ -469,8 +469,8 @@ public class AuthServiceImplement implements AuthService {
         try {
             sessionDao.closeSession(sessionId, now);
         } catch (DataAccessException e) {
-            // Phiên đã hết hạn theo chính sách; đóng được hay không không làm
-            // nó dùng lại được. Ghi log để còn dọn dẹp sau.
+            // The session is expired by policy; closing it or not does not make
+            // it reusable. Logged for later cleanup.
             LOGGER.log(Level.FINE, "Không đóng được phiên đã hết hạn " + sessionId, e);
         }
     }
@@ -480,7 +480,7 @@ public class AuthServiceImplement implements AuthService {
             sessionDao.closeSession(sessionId, clock.instant());
             return LogoutResult.SUCCESS;
         } catch (DataAccessException e) {
-            // Phiên cục bộ đã bị xoá; phiên máy chủ sẽ tự hết hạn.
+            // Local session cleared; the server session will expire on its own.
             return LogoutResult.LOCAL_SESSION_CLEARED_DB_ERROR;
         }
     }
@@ -489,7 +489,7 @@ public class AuthServiceImplement implements AuthService {
         try {
             resetRequestDao.deleteHistoryOlderThan(now.minus(SessionPolicy.RESET_HISTORY_RETENTION));
         } catch (DataAccessException ignored) {
-            // Dọn dẹp là việc phụ, không được chặn yêu cầu đặt lại mật khẩu.
+            // Cleanup is best-effort and must never block a reset request.
         }
     }
 }

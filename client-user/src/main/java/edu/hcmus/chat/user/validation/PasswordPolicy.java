@@ -3,19 +3,19 @@ package edu.hcmus.chat.user.validation;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Chính sách mật khẩu dùng chung cho đăng ký, đổi mật khẩu và đặt lại mật
- * khẩu.
+ * Shared password policy for registration, password change and reset.
+ * (see below)
  *
- * <p>Độ dài tối thiểu tính bằng Unicode code points (không phải UTF-16 code
- * units như {@code String.length()}), theo hướng dẫn NIST SP 800-63B: mỗi
- * code point là một ký tự, kể cả ký tự supplementary như emoji. Giá trị 8 là
- * yêu cầu của project/rubric hiện tại, không tuyên bố đạt baseline 15 ký tự
- * của NIST cho mật khẩu đơn yếu tố khi chưa có MFA.</p>
+ * <p>Minimum length counts Unicode code points (not UTF-16 code
+ * units as in {@code String.length()}), per NIST SP 800-63B: each
+ * code point is one character, including supplementary characters like emoji. The value 8 is
+ * the current project/rubric requirement, not a claim of meeting NIST's 15-character
+ * baseline for single-factor passwords without MFA.</p>
  *
- * <p>Độ dài tối đa tính bằng UTF-8 bytes vì BCrypt chỉ xử lý tối đa 72 bytes
- * đầu vào: mật khẩu dài hơn phải bị từ chối tường minh chứ không được cắt
- * ngắn âm thầm (nếu cắt, hai mật khẩu khác nhau ở phần đuôi sẽ thành một).
- * Mật khẩu luôn được kiểm tra nguyên văn, không trim.</p>
+ * <p>Maximum length counts UTF-8 bytes because BCrypt processes at most 72 bytes
+ * of input: longer passwords must be rejected explicitly, never silently
+ * truncated (truncation would make two passwords differing only in the tail equivalent).
+ * Passwords are always checked verbatim, never trimmed.</p>
  */
 public final class PasswordPolicy {
 

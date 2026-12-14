@@ -13,12 +13,12 @@ import java.util.Objects;
 import java.util.Properties;
 
 /**
- * Gửi mật khẩu tạm thời qua SMTP thật bằng Jakarta Mail.
+ * Sends the temporary password over real SMTP using Jakarta Mail.
  *
- * <p>STARTTLS được yêu cầu nâng cấp TLS (không rơi về plaintext nếu server
- * không hỗ trợ); SSL xác minh chứng chỉ/hostname theo mặc định của bản cài
- * đặt (không trust-all). Có timeout kết nối/gửi để luồng nền không treo vô
- * hạn. Mật khẩu tạm thời và mật khẩu SMTP không bao giờ được ghi log.</p>
+ * <p>STARTTLS upgrade is required (never falls back to plaintext if the server
+ * lacks support); SSL verifies certificate/hostname by the implementation default
+ * (never trust-all). Connect/send timeouts keep background threads from hanging
+ * forever. Temporary and SMTP passwords are never logged.</p>
  */
 public class SmtpEmailSender implements EmailSender {
 
@@ -69,8 +69,8 @@ public class SmtpEmailSender implements EmailSender {
         switch (config.security()) {
             case STARTTLS -> {
                 properties.put("mail.smtp.starttls.enable", "true");
-                // Bắt buộc nâng cấp TLS: server không hỗ trợ STARTTLS thì gửi thất bại,
-                // tuyệt đối không gửi mật khẩu qua kết nối plaintext thay thế.
+                // Require the TLS upgrade: without server STARTTLS support the send fails;
+                // passwords are never sent over a plaintext fallback connection.
                 properties.put("mail.smtp.starttls.required", "true");
             }
             case SSL -> {
@@ -78,7 +78,7 @@ public class SmtpEmailSender implements EmailSender {
                 properties.put("mail.smtp.ssl.checkserveridentity", "true");
             }
             case NONE -> {
-                // Chỉ dùng cho máy chủ chuyển tiếp nội bộ/test khi được cấu hình tường minh.
+                // Only for explicitly configured internal/test relay servers.
             }
         }
         return properties;

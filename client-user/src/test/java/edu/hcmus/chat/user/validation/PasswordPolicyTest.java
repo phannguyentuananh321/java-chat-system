@@ -46,7 +46,7 @@ class PasswordPolicyTest {
 
     @Test
     void supplementaryCharactersCountAsSingleCodePoints() {
-        // Mỗi emoji U+1F600 là 1 code point, 2 UTF-16 code units, 4 byte UTF-8.
+        // Each U+1F600 emoji is 1 code point, 2 UTF-16 code units, 4 UTF-8 bytes.
         String sevenEmoji = "😀".repeat(7);
         String eightEmoji = "😀".repeat(8);
 
@@ -59,12 +59,12 @@ class PasswordPolicyTest {
 
     @Test
     void multibyteCharactersAreMeasuredInUtf8Bytes() {
-        // U+00E9 (é) tốn 2 byte UTF-8: 36 ký tự = đúng 72 byte.
+        // U+00E9 (é) costs 2 UTF-8 bytes: 36 characters = exactly 72 bytes.
         assertTrue(PasswordPolicy.isValid("é".repeat(36)));
         assertFalse(PasswordPolicy.isValid("é".repeat(36) + "a"),
                 "37 code points nhưng 73 byte UTF-8");
 
-        // U+1EBF (ế) tốn 3 byte UTF-8: 30 ký tự = 90 byte dù chỉ 30 code points.
+        // U+1EBF (ế) costs 3 UTF-8 bytes: 30 characters = 90 bytes despite only 30 code points.
         assertFalse(PasswordPolicy.isValid("ế".repeat(30)));
     }
 }

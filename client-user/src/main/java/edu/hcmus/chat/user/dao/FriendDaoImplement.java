@@ -167,9 +167,9 @@ public class FriendDaoImplement implements FriendDao {
 
     @Override
     public boolean insertFriendRequest(int senderId, int receiverId) {
-        // Chốt chặn ngay trong SQL: không gửi được khi một trong hai chiều
-        // block tồn tại, khi hai người đã là bạn, hoặc đã có lời mời chờ
-        // cùng chiều (tránh duplicate do race/UI gọi trùng).
+        // Guard inside the SQL itself: sending is rejected when either block direction
+        // exists, when the two users are already friends, or a pending request already exists
+        // in the same direction (avoids duplicates from races/double UI submits).
         String sql = """
                 INSERT INTO friend_requests (sender_id, receiver_id, status)
                 SELECT ?, ?, 'PENDING'

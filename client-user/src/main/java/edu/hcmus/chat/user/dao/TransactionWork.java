@@ -4,7 +4,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 
 /**
- * Một khối việc chạy bên trong cùng một JDBC transaction.
+ * A unit of work running inside a single JDBC transaction.
  */
 @FunctionalInterface
 public interface TransactionWork<T> {

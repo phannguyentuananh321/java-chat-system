@@ -1,22 +1,24 @@
 package edu.hcmus.chat.user.service;
 
 /**
- * Kết quả cập nhật hồ sơ cá nhân.
+ * Profile-update outcome.
  *
- * <p>Không dùng {@code boolean} vì UI cần phân biệt dữ liệu cũ, tài khoản
- * không còn tồn tại và lỗi CSDL để phản hồi đúng cho người dùng.</p>
+ * <p>Not a {@code boolean}: the UI must tell stale data, a vanished account
+ * and database errors apart to respond correctly.</p>
  */
 public enum ProfileUpdateResult {
-    /** Đã lưu (hoặc dữ liệu gửi lên giống hệt dữ liệu hiện có). */
+    /** Saved (or the submitted data was identical to the existing data). */
     SUCCESS,
-    /** Dữ liệu nhập không hợp lệ (họ tên trống, ngày sinh ở tương lai, ...). */
+    /** Invalid input (blank full name, future birth date, ...). */
     INVALID_INPUT,
-    /** Chưa đăng nhập nên không xác định được hồ sơ cần sửa. */
+    /** Not signed in, so no profile can be identified. */
     NOT_AUTHENTICATED,
-    /** Người dùng không còn tồn tại hoặc đã bị xoá mềm. */
+    /** The user no longer exists or was soft-deleted. */
     NOT_FOUND,
-    /** Bản ghi đã bị thay đổi bởi phiên/thiết bị khác. */
+    /** The record was changed by another session/device. */
     STALE_DATA,
-    /** Lỗi CSDL hoặc trạng thái bất thường khi ghi. */
-    DB_ERROR
+    /** Database error or an unexpected state while writing. */
+    DB_ERROR,
+    /** The new email already belongs to another account. */
+    EMAIL_EXISTS
 }

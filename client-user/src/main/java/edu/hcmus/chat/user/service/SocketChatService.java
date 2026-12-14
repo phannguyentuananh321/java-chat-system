@@ -18,14 +18,14 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * {@link ChatService} chạy qua AP-Protocol: thao tác chat đi qua TCP socket
- * tới {@link ChatSocketServer}, tin nhắn mới được máy chủ đẩy về qua kênh
- * event ngay khi người gửi gửi thành công.
+ * {@link ChatService} over AP-Protocol: chat operations go over a TCP socket
+ * to {@link ChatSocketServer}; new messages are pushed back over the event channel
+ * as soon as the sender's send succeeds.
  *
- * <p>Khi máy chủ không kết nối được (chưa khởi động), service rơi về bản
- * JDBC trực tiếp hiện có để giao diện vẫn dùng được ở chế độ cục bộ; khi
- * máy chủ có mặt, mọi thao tác đều đi qua socket. Identity luôn lấy từ
- * {@link SessionContext} và được bind với kết nối bằng {@code /chat/login}.</p>
+ * <p>When the server is unreachable (not started), falls back to the direct
+ * JDBC implementation so the UI keeps working locally; when
+ * the server is present, everything goes over the socket. Identity always comes from
+ * {@link SessionContext} and is bound to the connection via {@code /chat/login}.</p>
  */
 public class SocketChatService implements ChatService {
 
@@ -35,8 +35,8 @@ public class SocketChatService implements ChatService {
     private final String host;
     private final int port;
     private final ChatService fallback;
-    // Chỉ dùng để tra cứu metadata khoá/phần bọc khoá phía client; nội dung
-    // tin nhắn mã hoá vẫn đi qua socket, máy chủ không thấy plaintext.
+    // Client-side only for key metadata/wrapped-key lookups; encrypted message
+    // content still travels over the socket; the server never sees plaintext.
     private final EncryptedMessageSupport encryptionSupport = new EncryptedMessageSupport(new ChatDaoImplement());
 
     private ApClient client;
@@ -73,10 +73,10 @@ public class SocketChatService implements ChatService {
     }
 
     /**
-     * Cấp mật khẩu của lần đăng nhập hiện tại để xác thực kết nối socket với
-     * máy chủ (máy chủ tự đối chiếu BCrypt phía server). Chỉ giữ trong bộ
-     * nhớ của tiến trình, bị xoá khi {@link #clearConnectionPassword()}.
-     * Chưa cấp mật khẩu thì không kết nối socket (rơi về bản JDBC trực tiếp).
+     * Provides the current login's password to authenticate the socket connection
+     * with the server (which verifies BCrypt server-side). Kept only in process
+     * memory, cleared by {@link #clearConnectionPassword()}.
+     * Without a password no socket connection is made (direct JDBC fallback).
      */
     public synchronized void setConnectionPassword(char[] password) {
         if (connectionPassword != null) {
@@ -93,7 +93,7 @@ public class SocketChatService implements ChatService {
         closeQuietlyLocked();
     }
 
-    /** Đăng ký nhận thông báo có tin nhắn mới (chạy trên luồng event, UI phải tự chuyển sang EDT). */
+    /** Registers the new-message callback (runs on the event thread; UI must hop to the EDT itself). */
     public void setOnMessageReceived(Consumer<Integer> listener) {
         this.onMessageReceived = listener == null ? conversationId -> { } : listener;
     }
@@ -153,7 +153,7 @@ public class SocketChatService implements ChatService {
             try {
                 eventListener.close();
             } catch (Exception ignored) {
-                // đóng kênh event, lỗi bỏ qua khi đóng client
+                // closing the event channel; errors ignored on client close
             }
             eventListener = null;
         }
@@ -161,7 +161,7 @@ public class SocketChatService implements ChatService {
             try {
                 client.close();
             } catch (Exception ignored) {
-                // đóng kết nối, lỗi bỏ qua
+                // closing the connection; errors ignored
             }
             client = null;
         }
@@ -174,7 +174,8 @@ public class SocketChatService implements ChatService {
             try {
                 var response = client.send("/chat/conversations", Map.of("userId", userId),
                         ChatSocketServer.ConversationsResponse.class);
-                return response == null || response.contacts() == null ? fallback.getConversations() : response.contacts();
+                return response == null || response.contacts() == null ? fallback.getConversations()
+                        : encryptionSupport.decryptContactPreviews(userId, response.contacts());
             } catch (Exception e) {
                 logSocketFailure("tải danh sách hội thoại", e);
                 closeQuietlyLocked();
@@ -237,7 +238,7 @@ public class SocketChatService implements ChatService {
     }
 
     @Override
-    public boolean createGroup(String groupName, List<Integer> memberIds) {
+    public boolean createGroup(String groupName, List<Integer> memberIds, boolean encryptedGroup) {
         int userId = requireCurrentUserId();
         if (ensureConnected(userId)) {
             try {
@@ -250,12 +251,18 @@ public class SocketChatService implements ChatService {
                         }
                     }
                 }
-                var wrappedKeys = encryptionSupport.planWrappedKeys(allMembers);
                 Map<String, Object> body = new java.util.HashMap<>();
                 body.put("groupName", groupName);
                 body.put("creatorId", userId);
                 body.put("memberIds", memberIds);
-                if (wrappedKeys != null) {
+                body.put("encrypted", encryptedGroup);
+                if (encryptedGroup) {
+                    var wrappedKeys = encryptionSupport.planWrappedKeys(allMembers);
+                    if (wrappedKeys == null) {
+                        // Never downgrade a user-chosen E2EE group to plaintext.
+                        LOGGER.warning("Không tạo được nhóm mã hoá qua socket vì có thành viên chưa có khoá công khai");
+                        return false;
+                    }
                     body.put("wrappedKeys", wrappedKeys);
                 }
                 Boolean created = client.send("/chat/createGroup", body, Boolean.class);
@@ -265,7 +272,7 @@ public class SocketChatService implements ChatService {
                 closeQuietlyLocked();
             }
         }
-        return fallback.createGroup(groupName, memberIds);
+        return fallback.createGroup(groupName, memberIds, encryptedGroup);
     }
 
     @Override
@@ -335,7 +342,7 @@ public class SocketChatService implements ChatService {
                                 "userId", userId),
                         ChatSocketServer.SearchResponse.class);
                 if (response != null && response.hits() != null) {
-                    // Máy chủ diễn giải conversationId = 0 là tìm toàn cục.
+                    // The server interprets conversationId = 0 as a global search.
                     return encryptionSupport.decryptHits(userId, response.hits());
                 }
             } catch (Exception e) {

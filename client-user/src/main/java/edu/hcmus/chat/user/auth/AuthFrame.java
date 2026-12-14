@@ -28,9 +28,9 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Cửa sổ Xác thực (Đăng nhập / Đăng ký / Quên mật khẩu) cho Phân hệ Người dùng.
- * Sử dụng CardLayout để chuyển đổi mượt mà giữa các form trên cùng 1 cửa sổ.
- * 100% Java Swing thuần túy.
+ * Authentication window (Login / Register / Forgot password) for the User subsystem.
+ * Uses CardLayout to switch smoothly between forms in a single window.
+ * 100% plain Java Swing.
  */
 public class AuthFrame extends JFrame {
 
@@ -44,11 +44,11 @@ public class AuthFrame extends JFrame {
     private final JPanel rootPanel = new JPanel(cardLayout);
 
     private final AuthService authService;
-    /** Chỉ truy cập trên EDT (handler và callback của AsyncUi đều ở EDT). */
+    /** EDT-only access (handlers and AsyncUi callbacks all run on the EDT). */
     private final Set<JButton> inFlightButtons = new HashSet<>();
-    /** Card đang hiển thị, chỉ cập nhật trên EDT qua {@link #showCard(String)}. */
+    /** Currently visible card, updated only on the EDT via {@link #showCard(String)}. */
     private String currentCard = CARD_LOGIN;
-    /** Thông điệp sinh ra khi người dùng đã rời card gốc, chờ hiển thị khi quay lại. Chỉ dùng trên EDT. */
+    /** Message produced after the user left the origin card, shown when they return. EDT-only. */
     private final Map<String, PendingMessage> pendingMessages = new HashMap<>();
     private boolean disposed;
     private boolean loginSuccessHandled;
@@ -71,8 +71,8 @@ public class AuthFrame extends JFrame {
     }
 
     /**
-     * Hiển thị thông báo cho người dùng. Tách seam này để test thay dialog
-     * thật bằng bản ghi trong bộ nhớ (dialog modal sẽ chặn EDT khi test).
+     * Shows a message to the user. This seam lets tests replace the real dialog
+     * with an in-memory recording (a modal dialog would block the EDT during tests).
      */
     protected void showMessage(String message, String title, int messageType) {
         JOptionPane.showMessageDialog(this, message, title, messageType);
@@ -85,9 +85,9 @@ public class AuthFrame extends JFrame {
     }
 
     /**
-     * Chuyển card và ghi nhận card hiện tại. Nếu có thông điệp đang chờ cho
-     * card đích (kết quả muộn từ thao tác trước đó), hiển thị đúng một lần
-     * ngay sau khi chuyển. Không đụng Swing sau khi frame đã dispose.
+     * Switches the card and records the current card. If a pending message exists for
+     * the destination card (a late result from an earlier operation), shows it exactly once
+     * right after switching. Never touches Swing after the frame is disposed.
      */
     private void showCard(String card) {
         if (disposed) {
@@ -102,10 +102,10 @@ public class AuthFrame extends JFrame {
     }
 
     /**
-     * Hiển thị kết quả của một thao tác theo đúng ngữ cảnh: còn ở card gốc
-     * thì hiện ngay; đã chuyển sang card khác thì cất vào pending để hiện
-     * khi người dùng quay lại card gốc, thay vì hiện dialog của card cũ đè
-     * lên việc người dùng đang làm. Sau dispose thì không đụng giao diện.
+     * Shows an operation result in the right context: still on the origin card,
+     * show it now; on another card, store it as pending to show
+     * when the user returns to the origin card, instead of overlaying an old card's dialog
+     * on what the user is doing. Never touches the UI after disposal.
      */
     private void showResultMessage(String originCard, String message, String title, int messageType) {
         if (disposed) {
@@ -119,11 +119,11 @@ public class AuthFrame extends JFrame {
     }
 
     /**
-     * Thu hồi đúng session vừa được login tạo ra, theo sessionId đã capture
-     * ngay khi {@code login()} trả về (không đọc lại SessionContext tại thời
-     * điểm callback muộn, vì phiên hiện tại có thể đã đổi). Việc thu hồi
-     * chạy nền và chỉ gọi service; `logout(sessionId)` phía service cũng chỉ
-     * đăng xuất cục bộ nếu phiên đó vẫn là phiên hiện tại.
+     * Revokes exactly the session just created by login, using the sessionId captured
+     * right when {@code login()} returns (never re-reads SessionContext at
+     * late-callback time, since the current session may have changed). Revocation
+     * runs in the background and only calls the service; the service-side `logout(sessionId)` also only
+     * clears the local session if that session is still the current one.
      */
     private void revokeLoginSession(long createdSessionId) {
         try {
@@ -144,15 +144,15 @@ public class AuthFrame extends JFrame {
     }
 
     /**
-     * Hoàn tất một lần đăng nhập thành công.
+     * Completes a successful login exactly once.
      *
-     * <p>Nếu frame còn sống: mở cửa sổ chính qua callback và dispose AuthFrame,
-     * kể cả khi người dùng đã chuyển card (ngoại lệ của stale-callback vì
-     * session đã được tạo). Nếu callback mở cửa sổ chính thất bại, thu hồi
-     * session vừa tạo theo ID, báo lỗi hệ thống chung (không phải lỗi sai mật
-     * khẩu) và giữ nguyên AuthFrame để người dùng thử lại. Nếu frame đã
-     * dispose trước callback: không đụng giao diện, chỉ thu hồi đúng session
-     * vừa tạo để tránh session mồ côi.</p>
+     * <p>If the frame is alive: open the main window via callback and dispose AuthFrame,
+     * even if the user switched cards (the stale-callback exception because
+     * a session was created). If opening the main window fails, revokes
+     * the just-created session by ID, shows a generic system error (not a wrong-password
+     * error), and keeps AuthFrame alive for a retry. If the frame was
+     * disposed before the callback: never touches the UI, only revokes exactly the
+     * just-created session to avoid an orphaned session.</p>
      */
     private void handleLoginSuccess(long createdSessionId) {
         if (loginSuccessHandled) {
@@ -169,9 +169,9 @@ public class AuthFrame extends JFrame {
                 onLoginSuccessCallback.run();
             }
         } catch (RuntimeException callbackError) {
-            // Mở cửa sổ chính thất bại sau khi service đã tạo session: thu hồi
-            // đúng session đó thay vì chỉ log rồi dispose AuthFrame. Đặt lại
-            // cờ xử lý để lần đăng nhập thử lại sau này vẫn mở được main.
+            // Opening the main window failed after the service created a session: revoke
+            // exactly that session instead of only logging and disposing AuthFrame. Reset
+            // the handled flag so a later retry can still open the main window.
             loginSuccessHandled = false;
             LOGGER.log(Level.WARNING,
                     "Không mở được cửa sổ chính sau đăng nhập thành công; thu hồi phiên vừa tạo", callbackError);
@@ -184,20 +184,20 @@ public class AuthFrame extends JFrame {
     }
 
     /**
-     * Chạy một thao tác xác thực trên luồng nền qua {@link AsyncUi}.
+     * Runs an authentication operation on a background thread via {@link AsyncUi}.
      *
-     * <p>Phải gọi trên EDT: toàn bộ dữ liệu form đã được đọc trước khi gọi,
-     * {@code work} chỉ gọi service và không đụng Swing, còn {@code onResult}
-     * chạy trên EDT trong callback nên được cập nhật giao diện. Nút submit
-     * bị khoá (và đổi nhãn thành trạng thái đang xử lý) trong suốt quá trình,
-     * submit trùng bị chặn, và nút luôn được khôi phục khi có kết quả, lỗi
-     * hệ thống, hay khởi chạy thất bại.</p>
+     * <p>Must be called on the EDT: all form data is read before calling,
+     * {@code work} only calls the service and never touches Swing, while {@code onResult}
+     * runs on the EDT inside the callback, so it may update the UI. The submit button
+     * stays disabled (labelled as processing) throughout,
+     * duplicate submits are rejected, and the button is always restored on result, error,
+     * or launch failure.</p>
      *
-     * <p>Kết quả {@code false} là lỗi nghiệp vụ do handler tự hiển thị thông
-     * báo riêng; exception từ luồng nền đi qua {@code onFailure} của AsyncUi
-     * (đã bóc tới nguyên nhân gốc, có khôi phục interrupt flag) và được báo
-     * bằng {@code systemErrorMessage} chung chung — không lộ stack trace hay
-     * chi tiết nội bộ cho người dùng.</p>
+     * <p>A {@code false} result is a business error shown by the handler itself;
+     * background exceptions go through AsyncUi's {@code onFailure}
+     * (already unwrapped to the root cause, interrupt flag restored) and are reported
+     * through the generic {@code systemErrorMessage} — never exposing stack traces or
+     * internal details to the user.</p>
      */
     private void runAuthTask(String originCard, JButton submitButton, List<JButton> lockedButtons,
                              Supplier<Boolean> work, Consumer<Boolean> onResult,
@@ -209,11 +209,11 @@ public class AuthFrame extends JFrame {
         Objects.requireNonNull(onResult, "onResult");
         Objects.requireNonNull(systemErrorMessage, "systemErrorMessage");
 
-        // Một thao tác xác thực tại một thời điểm trên toàn AuthFrame: cùng
-        // nhóm loại trừ (ví dụ cặp Gửi mã / Đặt lại mật khẩu) bị chặn im lặng
-        // vì nút đã bị khoá; thao tác thuộc nhóm khác cũng không được bắt đầu
-        // nhưng người dùng nhận được thông báo rõ ràng thay vì lặng thinh.
-        // Điều hướng card không bị ảnh hưởng bởi chính sách này.
+        // One authentication operation at a time across the whole AuthFrame: same-group
+        // exclusion partners (e.g. the Send-code / Reset-password pair) are rejected silently
+        // because their buttons are disabled; operations from another group also cannot start
+        // but the user gets a clear message instead of silence.
+        // Card navigation is unaffected by this policy.
         if (lockedButtons.stream().anyMatch(inFlightButtons::contains)) {
             return;
         }
@@ -237,9 +237,9 @@ public class AuthFrame extends JFrame {
                         try {
                             onResult.accept(result);
                         } catch (RuntimeException callbackError) {
-                            // Lỗi cập nhật giao diện sau khi service đã chạy xong
-                            // được ghi log riêng, không biến thành lỗi hệ thống
-                            // hay thất bại nghiệp vụ và không lan ra EDT.
+                            // A UI update failure after the service already succeeded
+                            // is logged separately; it must not become a system error
+                            // or a business failure, and must not propagate onto the EDT.
                             LOGGER.log(Level.WARNING,
                                     "Lỗi khi cập nhật giao diện sau thao tác xác thực", callbackError);
                         } finally {
@@ -258,8 +258,8 @@ public class AuthFrame extends JFrame {
                         }
                     });
         } catch (RuntimeException e) {
-            // Khởi chạy thất bại đồng bộ (ví dụ không ở trên EDT) cũng phải
-            // khôi phục giao diện, thay vì để nút bị khoá vĩnh viễn.
+            // A synchronous launch failure (e.g. not on the EDT) must still
+            // restore the UI instead of leaving the button disabled forever.
             LOGGER.log(Level.WARNING, "Không khởi chạy được thao tác xác thực", e);
             try {
                 showResultMessage(originCard, systemErrorMessage, "Lỗi", JOptionPane.ERROR_MESSAGE);
@@ -272,7 +272,7 @@ public class AuthFrame extends JFrame {
     private void finishAuthTask(JButton submitButton, String originalText, List<JButton> lockedButtons) {
         inFlightButtons.remove(submitButton);
         if (disposed) {
-            // Không truy cập Swing component sau khi frame đã đóng.
+            // Never access Swing components after the frame is closed.
             return;
         }
         submitButton.setText(originalText);
@@ -297,7 +297,7 @@ public class AuthFrame extends JFrame {
     }
 
     // =========================================================================
-    // 1. FORM ĐĂNG NHẬP
+    // 1. LOGIN FORM
     // =========================================================================
     private JPanel createLoginPanel() {
         JPanel panel = new JPanel(new BorderLayout(0, 20));
@@ -345,10 +345,10 @@ public class AuthFrame extends JFrame {
                     () -> {
                         boolean success = authService.login(username, password);
                         if (success) {
-                            // Capture ngay khi login vừa trả về, trước mọi
-                            // thay đổi SessionContext sau đó; cleanup sẽ thu
-                            // hồi theo đúng ID này chứ không dựa vào trạng thái
-                            // hiện tại khi callback muộn chạy.
+                            // Capture immediately when login returns, before any later
+                            // SessionContext change; cleanup will revoke
+                            // exactly this ID instead of relying on the current
+                            // state when a late callback runs.
                             createdSessionId.set(SessionContext.currentSessionId());
                         }
                         return success;
@@ -359,8 +359,8 @@ public class AuthFrame extends JFrame {
                                     "Tên đăng nhập hoặc mật khẩu không hợp lệ!", "Lỗi", JOptionPane.ERROR_MESSAGE);
                             return;
                         }
-                        // Cấp mật khẩu của lần đăng nhập này để kết nối socket
-                        // xác thực được phía server; bị xoá khi đăng xuất.
+                        // Provide this login's password so the socket connection
+                        // can be authenticated server-side; cleared on logout.
                         if (UserServiceFactory.getChatService() instanceof SocketChatService socketChatService) {
                             socketChatService.setConnectionPassword(password.toCharArray());
                         }
@@ -394,7 +394,7 @@ public class AuthFrame extends JFrame {
     }
 
     // =========================================================================
-    // 2. FORM ĐĂNG KÝ TÀI KHOẢN MỚI
+    // 2. REGISTER FORM
     // =========================================================================
     private JPanel createRegisterPanel() {
         JPanel panel = new JPanel(new BorderLayout(0, 15));
@@ -455,9 +455,9 @@ public class AuthFrame extends JFrame {
             GenderType gender = (GenderType) genderCombo.getSelectedItem();
             LocalDate dateOfBirthValue = dateOfBirth;
 
-            // Validate sớm trên EDT với cùng quy tắc ở Service; mật khẩu
-            // không trim và mật khẩu xác nhận chỉ dùng để so sánh ở đây,
-            // không truyền xuống Service. Lỗi không đụng vào dữ liệu form.
+            // Validate early on the EDT with the same rules as the Service; passwords
+            // are not trimmed, and the confirmation password is only compared here,
+            // never sent to the Service. Errors never discard form data.
             if (!InputValidator.isValidUsername(username)) {
                 showResultMessage(CARD_REGISTER,
                         "Tên đăng nhập không hợp lệ. Chỉ gồm chữ cái, số và dấu gạch dưới, dài từ 3 đến 30 ký tự.",
@@ -495,8 +495,8 @@ public class AuthFrame extends JFrame {
                         if (ok) {
                             showResultMessage(CARD_REGISTER,
                                     "Đăng ký thành công! Vui lòng đăng nhập.", "Thông báo", JOptionPane.INFORMATION_MESSAGE);
-                            // Chỉ tự điều hướng khi người dùng vẫn ở card Đăng ký;
-                            // callback muộn không được kéo họ khỏi card hiện tại.
+                            // Auto-navigate only while the user is still on the Register card;
+                            // a late callback must not pull them away from the current card.
                             if (!disposed && CARD_REGISTER.equals(currentCard)) {
                                 showCard(CARD_LOGIN);
                             }
@@ -532,7 +532,7 @@ public class AuthFrame extends JFrame {
     }
 
     // =========================================================================
-    // 3. FORM QUÊN MẬT KHẨU (gửi token có hạn, xác minh rồi đặt mật khẩu mới)
+    // 3. FORGOT PASSWORD FORM (emails a new temporary password)
     // =========================================================================
     private JPanel createForgotPanel() {
         JPanel panel = new JPanel(new BorderLayout(0, 20));

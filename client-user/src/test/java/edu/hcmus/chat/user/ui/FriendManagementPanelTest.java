@@ -20,9 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /**
- * Kiểm thử wiring của FriendManagementPanel với service giả lập: tab Bạn bè
- * online tồn tại và lọc được, nút Nhắn tin có listener thật gọi mở hội thoại
- * và chuyển conversationId qua callback về màn hình chat chính.
+ * Tests FriendManagementPanel wiring with fake services: the online-friends tab
+ * exists and filters, the Message button really opens a conversation
+ * and passes the conversationId back to the chat screen via callback.
  */
 class FriendManagementPanelTest {
 
@@ -325,7 +325,7 @@ class FriendManagementPanelTest {
         }
 
         @Override
-        public boolean createGroup(String groupName, List<Integer> memberIds) {
+        public boolean createGroup(String groupName, List<Integer> memberIds, boolean encryptedGroup) {
             return true;
         }
 

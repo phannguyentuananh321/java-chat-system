@@ -5,15 +5,15 @@ import edu.hcmus.chat.user.dao.ChatDaoImplement;
 import java.util.concurrent.CountDownLatch;
 
 /**
- * Điểm khởi động máy chủ chat (AP-Protocol) để chạy độc lập tiến trình
- * khi demo/kiểm thử realtime giữa hai client:
+ * Entry point of the chat server (AP-Protocol) as a standalone process
+ * for realtime demos/tests between two clients:
  *
  * <pre>
- * java ... ChatServerMain [port]   // mặc định 19090
+ * java ... ChatServerMain [port]   // default 19090
  * </pre>
  *
- * Máy chủ dùng chính các DAO hiện có của client-user để lưu/đọc DB, nên
- * cần MariaDB đang chạy với schema hiện tại.
+ * The server reuses client-user's existing DAOs for DB read/write, so
+ * a running MariaDB with the current schema is required.
  */
 public class ChatServerMain {
 

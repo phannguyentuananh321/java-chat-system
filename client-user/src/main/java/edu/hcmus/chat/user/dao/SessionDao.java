@@ -7,10 +7,10 @@ import java.time.Instant;
 import java.util.Optional;
 
 /**
- * Truy cập bảng {@code user_sessions}.
+ * Accesses the {@code user_sessions} table.
  *
- * <p>Các thao tác thu hồi phiên có bản nhận {@link Connection} để chạy chung
- * transaction với việc cập nhật mật khẩu.</p>
+ * <p>Session-revocation operations have connection-taking overloads so they can run
+ * in the same transaction as a password update.</p>
  */
 public interface SessionDao {
 
@@ -19,9 +19,9 @@ public interface SessionDao {
     Optional<UserSession> findById(long sessionId);
 
     /**
-     * Đọc và khoá phiên trong transaction hiện tại. Dùng để kiểm tra phiên
-     * còn hiệu lực/đúng chủ sở hữu trước khi đổi mật khẩu, tránh TOCTOU với
-     * logout hoặc thu hồi phiên đồng thời.
+     * Reads and locks a session inside the current transaction. Used to check that a session
+     * is still valid/belongs to the user before a password change, avoiding TOCTOU with
+     * concurrent logout or session revocation.
      */
     Optional<UserSession> findByIdForUpdate(Connection connection, long sessionId);
 

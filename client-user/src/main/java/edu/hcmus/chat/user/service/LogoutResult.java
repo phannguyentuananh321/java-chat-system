@@ -1,14 +1,14 @@
 package edu.hcmus.chat.user.service;
 
 /**
- * Kết quả đăng xuất.
+ * Logout outcome.
  */
 public enum LogoutResult {
-    /** Đã đóng phiên trên CSDL. */
+    /** Session closed in the database. */
     SUCCESS,
     /**
-     * CSDL lỗi khi đóng phiên. Phiên cục bộ vẫn được xoá; phiên trên máy chủ
-     * sẽ tự hết hạn theo {@code SessionPolicy}.
+     * Database error while closing the session. The local session is still cleared; the server session
+     * will expire on its own under {@code SessionPolicy}.
      */
     LOCAL_SESSION_CLEARED_DB_ERROR
 }

@@ -17,14 +17,20 @@ public class ChatServiceImplement implements ChatService {
     private static final int MAX_GROUP_NAME_LENGTH = 100;
     private final ChatDao chatDao;
     private final EncryptedMessageSupport encryptionSupport;
+    private final java.time.Clock clock;
 
     public ChatServiceImplement() {
         this(new ChatDaoImplement());
     }
 
     public ChatServiceImplement(ChatDao chatDao) {
+        this(chatDao, java.time.Clock.systemUTC());
+    }
+
+    public ChatServiceImplement(ChatDao chatDao, java.time.Clock clock) {
         this.chatDao = Objects.requireNonNull(chatDao, "chatDao");
         this.encryptionSupport = new EncryptedMessageSupport(chatDao);
+        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     private int requireCurrentUserId() {
@@ -37,7 +43,10 @@ public class ChatServiceImplement implements ChatService {
 
     @Override
     public List<DummyContact> getConversations() {
-        return chatDao.findConversationsByUserId(requireCurrentUserId());
+        int currentUserId = requireCurrentUserId();
+        var onlineSince = clock.instant().minus(edu.hcmus.chat.user.session.SessionPolicy.PRESENCE_WINDOW);
+        var contacts = chatDao.findConversationsByUserId(currentUserId, onlineSince);
+        return encryptionSupport.decryptContactPreviews(currentUserId, contacts);
     }
 
     @Override
@@ -69,7 +78,7 @@ public class ChatServiceImplement implements ChatService {
     }
 
     @Override
-    public boolean createGroup(String groupName, List<Integer> memberIds) {
+    public boolean createGroup(String groupName, List<Integer> memberIds, boolean encryptedGroup) {
         int currentUserId = requireCurrentUserId();
         if (groupName == null) {
             return false;
@@ -95,11 +104,18 @@ public class ChatServiceImplement implements ChatService {
                 allMembers.add(id);
             }
         }
-        var wrappedKeys = encryptionSupport.planWrappedKeys(allMembers);
-        if (wrappedKeys != null) {
-            return chatDao.createEncryptedGroupConversation(name, currentUserId, memberIds, wrappedKeys);
+        if (!encryptedGroup) {
+            // User explicitly chose a plain group: server-readable, AI usable.
+            return chatDao.createGroupConversation(name, currentUserId, memberIds);
         }
-        return chatDao.createGroupConversation(name, currentUserId, memberIds);
+        var wrappedKeys = encryptionSupport.planWrappedKeys(allMembers);
+        if (wrappedKeys == null) {
+            // Never downgrade a user-chosen E2EE group to plaintext: fail the
+            // creation instead (the group is not created at all).
+            LOGGER.warning("Không tạo được nhóm mã hoá vì có thành viên chưa có khoá công khai");
+            return false;
+        }
+        return chatDao.createEncryptedGroupConversation(name, currentUserId, memberIds, wrappedKeys);
     }
 
     @Override

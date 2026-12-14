@@ -8,9 +8,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Hiện thực ChatService dùng dữ liệu mẫu cho Phiên bản 1.
- * Đã hỗ trợ phân tách tin nhắn theo từng cuộc trò chuyện (conversationId)
- * và lưu trữ tin nhắn mới gửi trong bộ nhớ phiên làm việc.
+ * Sample-data ChatService implementation for Version 1.
+ * Supports per-conversation message separation (conversationId)
+ * and stores newly sent messages in working-session memory.
  */
 public class MockChatService implements ChatService {
 
@@ -39,7 +39,7 @@ public class MockChatService implements ChatService {
     }
 
     @Override
-    public boolean createGroup(String groupName, List<Integer> memberIds) {
+    public boolean createGroup(String groupName, List<Integer> memberIds, boolean encryptedGroup) {
         return groupName != null && !groupName.trim().isEmpty();
     }
 

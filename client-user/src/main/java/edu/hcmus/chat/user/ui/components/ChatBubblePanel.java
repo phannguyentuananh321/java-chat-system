@@ -12,8 +12,8 @@ import java.awt.event.MouseEvent;
 import java.util.function.Consumer;
 
 /**
- * Thành phần hiển thị một bong bóng tin nhắn (Chat Bubble).
- * THUẦN 100% JAVA SWING (JTextArea + JPanel) - TUYỆT ĐỐI KHÔNG DÙNG THẺ HTML/CSS.
+ * A single chat-message bubble component.
+ * 100% plain Java Swing (JTextArea + JPanel) - absolutely no HTML/CSS tags.
  */
 public class ChatBubblePanel extends JPanel {
 
@@ -38,12 +38,12 @@ public class ChatBubblePanel extends JPanel {
         setOpaque(false);
         setBorder(new EmptyBorder(4, 10, 4, 10));
 
-        // Khung chứa nội dung tin nhắn (Bong bóng)
+        // Container frame for the message content (the bubble)
         bubbleContainer = new JPanel();
         bubbleContainer.setLayout(new BoxLayout(bubbleContainer, BoxLayout.Y_AXIS));
         bubbleContainer.setOpaque(true);
 
-        // 1. Tên người gửi (nếu là tin nhắn của đối phương)
+        // 1. Sender name (for the other party's messages)
         if (!isMe && senderName != null && !senderName.isEmpty()) {
             JLabel nameLabel = new JLabel(senderName);
             nameLabel.setFont(Theme.FONT_SMALL);
@@ -52,7 +52,7 @@ public class ChatBubblePanel extends JPanel {
             bubbleContainer.add(nameLabel);
         }
 
-        // 2. Ô văn bản tin nhắn (Dùng JTextArea tự động ngắt dòng, 100% Java thuần)
+        // 2. Message text area (auto-wrapping JTextArea, 100% plain Java)
         JTextArea messageArea = new JTextArea(messageContent);
         messageArea.setFont(Theme.FONT_REGULAR);
         messageArea.setEditable(false);
@@ -60,17 +60,17 @@ public class ChatBubblePanel extends JPanel {
         messageArea.setLineWrap(true);
         messageArea.setWrapStyleWord(true);
         messageArea.setOpaque(false);
-        // Giới hạn chiều rộng tối đa để tin nhắn không bị kéo dài hết bề ngang màn hình
+        // Cap the width so long messages do not stretch across the whole panel
         messageArea.setColumns(Math.min(30, Math.max(12, messageContent.length())));
 
         bubbleContainer.add(messageArea);
 
-        // 3. Thời gian gửi
+        // 3. Send time
         JLabel timeLabel = new JLabel(time);
         timeLabel.setFont(Theme.FONT_SMALL);
         timeLabel.setAlignmentX(Component.RIGHT_ALIGNMENT);
 
-        // Phối màu & Bo góc theo người gửi
+        // Colours & rounded corners by sender
         if (isMe) {
             bubbleContainer.setBackground(Theme.PRIMARY_COLOR);
             messageArea.setForeground(Theme.PRIMARY_TEXT);
@@ -106,7 +106,7 @@ public class ChatBubblePanel extends JPanel {
         bubbleContainer.addMouseListener(toggleOnClick);
         messageArea.addMouseListener(toggleOnClick);
 
-        // Căn chỉnh vị trí Trái / Phải
+        // Left / right alignment
         JPanel alignmentPanel = new JPanel(new FlowLayout(isMe ? FlowLayout.RIGHT : FlowLayout.LEFT, 0, 0));
         alignmentPanel.setOpaque(false);
         alignmentPanel.add(bubbleContainer);

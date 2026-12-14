@@ -5,12 +5,12 @@ import edu.hcmus.chat.user.ui.DummyUserData;
 import java.util.List;
 
 /**
- * Hợp đồng dịch vụ quản lý bạn bè và kết bạn cho Phân hệ Người dùng.
+ * Friend management service contract for the User subsystem.
  *
- * <p>Mọi thao tác đều dựa trên người dùng của phiên đăng nhập hiện tại
- * ({@code SessionContext}); khi phiên chưa được xác minh, các phương thức
- * ném {@link IllegalStateException} thay vì âm thầm trả rỗng/false để giao
- * diện không hiểu nhầm là không có dữ liệu/thất bại nghiệp vụ.</p>
+ * <p>Every operation is based on the current login session's user
+ * ({@code SessionContext}); when the session is unverified, methods
+ * throw {@link IllegalStateException} instead of silently returning empty/false, so the UI
+ * never mistakes it for no-data/a business failure.</p>
  */
 public interface FriendService {
 

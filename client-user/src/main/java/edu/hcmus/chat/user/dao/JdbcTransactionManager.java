@@ -4,13 +4,13 @@ import java.sql.Connection;
 import java.sql.SQLException;
 
 /**
- * Transaction JDBC thật.
+ * Real JDBC transaction.
  *
- * <p>Quy tắc an toàn: chỉ bật lại auto-commit sau khi transaction đã
- * <b>commit hoặc rollback thành công</b>. Nếu rollback thất bại, connection
- * bị loại bỏ ngay (abort + close) mà không chạm vào auto-commit, vì
- * {@code setAutoCommit(true)} có thể khiến driver commit phần dữ liệu chưa
- * được rollback.</p>
+ * <p>Safety rule: re-enable auto-commit only after the transaction has
+ * <b>committed or rolled back successfully</b>. If rollback fails, the connection
+ * is discarded immediately (abort + close) without touching auto-commit, because
+ * {@code setAutoCommit(true)} could make the driver commit data that was not
+ * rolled back.</p>
  */
 public class JdbcTransactionManager implements TransactionManager {
 
@@ -42,7 +42,7 @@ public class JdbcTransactionManager implements TransactionManager {
             throw asDataAccessException("Không bắt đầu được transaction", e);
         }
 
-        // Chỉ được bật lại auto-commit khi commit/rollback đã thành công.
+        // Re-enable auto-commit only after a successful commit/rollback.
         boolean safeToRestoreAutoCommit = false;
         try {
             T result;
@@ -50,7 +50,7 @@ public class JdbcTransactionManager implements TransactionManager {
                 result = work.run(connection);
             } catch (SQLException | RuntimeException e) {
                 if (!rollbackQuietly(connection, e)) {
-                    // Rollback thất bại: tuyệt đối không setAutoCommit(true).
+                    // Rollback failed: absolutely never setAutoCommit(true).
                     discardUnsafeConnection(connection, e);
                     connection = null;
                     throw new DataAccessException(
@@ -96,8 +96,8 @@ public class JdbcTransactionManager implements TransactionManager {
     }
 
     /**
-     * Connection có transaction chưa rollback được không còn an toàn.
-     * Abort để huỷ phía server, rồi close; không bật lại auto-commit.
+     * A connection whose transaction could not be rolled back is no longer safe.
+     * Abort to cancel server-side, then close; never re-enable auto-commit.
      */
     private static void discardUnsafeConnection(Connection connection, Exception original) {
         try {
@@ -113,7 +113,7 @@ public class JdbcTransactionManager implements TransactionManager {
         try {
             connection.setAutoCommit(autoCommit);
         } catch (SQLException ignored) {
-            // Transaction đã commit/rollback xong; connection sắp bị đóng.
+            // Transaction committed/rolled back; the connection is about to be closed.
         }
     }
 

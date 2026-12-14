@@ -52,6 +52,16 @@ public class ChatDaoImplement implements ChatDao {
                 WHERE md.message_id = um.message_id AND md.user_id = ?
               )
         ), 0) AS unread_count,
+        EXISTS (
+            SELECT 1
+            FROM conversation_members om
+            JOIN user_sessions s ON s.user_id = om.user_id
+            WHERE om.conversation_id = c.conversation_id
+              AND om.user_id <> ?
+              AND om.left_at IS NULL
+              AND s.logout_at IS NULL
+              AND s.last_seen_at >= ?
+        ) AS is_online,
         COALESCE((
             SELECT m.content
             FROM messages m
@@ -67,7 +77,23 @@ public class ChatDaoImplement implements ChatDao {
               AND (cm.history_cleared_at IS NULL OR m.sent_at > cm.history_cleared_at)
             ORDER BY m.sent_at DESC, m.message_id DESC
             LIMIT 1
-        ), '') AS last_time
+        ), '') AS last_time,
+        COALESCE((
+            SELECT m.key_version
+            FROM messages m
+            WHERE m.conversation_id = c.conversation_id
+              AND (cm.history_cleared_at IS NULL OR m.sent_at > cm.history_cleared_at)
+            ORDER BY m.sent_at DESC, m.message_id DESC
+            LIMIT 1
+        ), 0) AS last_key_version,
+        (
+            SELECT m.nonce
+            FROM messages m
+            WHERE m.conversation_id = c.conversation_id
+              AND (cm.history_cleared_at IS NULL OR m.sent_at > cm.history_cleared_at)
+            ORDER BY m.sent_at DESC, m.message_id DESC
+            LIMIT 1
+        ) AS last_nonce
     FROM conversations c
     JOIN conversation_members cm
             ON cm.conversation_id = c.conversation_id
@@ -76,7 +102,9 @@ public class ChatDaoImplement implements ChatDao {
     ORDER BY COALESCE(c.updated_at, c.created_at) DESC, c.conversation_id DESC
     """;
 
-    private static final String FIND_MESSAGES_SQL = 
+    // Visibility window: plain groups expose their full history to late
+    // joiners; E2EE groups start at joined_at (the member has no old key).
+    private static final String FIND_MESSAGES_SQL =
     """
     SELECT m.message_id,
             m.sender_id,
@@ -86,12 +114,13 @@ public class ChatDaoImplement implements ChatDao {
             m.nonce,
             DATE_FORMAT(m.sent_at, '%d/%m/%Y %H:%i') AS sent_time
     FROM messages m
+    JOIN conversations c ON c.conversation_id = m.conversation_id
     JOIN users u ON u.user_id = m.sender_id
     JOIN conversation_members cm
             ON cm.conversation_id = m.conversation_id
         AND cm.user_id = ?
     WHERE m.conversation_id = ?
-        AND m.sent_at >= cm.joined_at
+        AND (c.is_encrypted = FALSE OR m.sent_at >= cm.joined_at)
         AND (cm.left_at IS NULL OR m.sent_at <= cm.left_at)
         AND (cm.history_cleared_at IS NULL OR m.sent_at > cm.history_cleared_at)
         AND NOT EXISTS (
@@ -111,7 +140,7 @@ public class ChatDaoImplement implements ChatDao {
     private static final String INSERT_MEMBER_SQL = "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, ?)";
 
     @Override
-    public List<DummyContact> findConversationsByUserId(int userId) {
+    public List<DummyContact> findConversationsByUserId(int userId, java.time.Instant onlineSince) {
         List<DummyContact> contacts = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(FIND_CONVERSATIONS_SQL)) {
             stmt.setInt(1, userId);
@@ -119,6 +148,8 @@ public class ChatDaoImplement implements ChatDao {
             stmt.setInt(3, userId);
             stmt.setInt(4, userId);
             stmt.setInt(5, userId);
+            stmt.setTimestamp(6, Timestamp.from(onlineSince));
+            stmt.setInt(7, userId);
 
             try (ResultSet rs = stmt.executeQuery()) {
                 while (rs.next()) {
@@ -128,9 +159,12 @@ public class ChatDaoImplement implements ChatDao {
                         rs.getString("last_message"),
                         rs.getString("last_time"),
                         rs.getBoolean("is_group"),
-                        false,
+                        rs.getBoolean("is_online"),
                         rs.getInt("unread_count"),
-                        rs.getInt("other_user_id")
+                        rs.getInt("other_user_id"),
+                        rs.getString("last_nonce") != null,
+                        rs.getInt("last_key_version"),
+                        rs.getString("last_nonce")
                     ));
                 }
             }
@@ -169,7 +203,7 @@ public class ChatDaoImplement implements ChatDao {
                 }
             }
 
-            // Đã xem hội thoại này: đánh dấu đã đọc để bộ đếm chưa đọc về 0.
+            // This conversation was just viewed: mark as read so the unread count returns to 0.
             try (PreparedStatement markRead = conn.prepareStatement(
                     "UPDATE conversation_members SET last_read_at = CURRENT_TIMESTAMP "
                             + "WHERE conversation_id = ? AND user_id = ?")) {
@@ -309,12 +343,12 @@ public class ChatDaoImplement implements ChatDao {
                     }
                 }
 
-                // UNIQUE KEY (direct_user_low_id, direct_user_high_id) bảo đảm
-                // hai lần gọi đồng thời không tạo hai hội thoại trùng cặp.
+                // The UNIQUE KEY (direct_user_low_id, direct_user_high_id) guarantees
+                // two concurrent calls cannot create two conversations for the same pair.
                 // ON DUPLICATE KEY UPDATE ... LAST_INSERT_ID(conversation_id)
-                // khiến request thua đua chờ được commit của request thắng
-                // rồi nhận đúng id của hội thoại đã tồn tại, thay vì SELECT
-                // trong snapshot cũ không nhìn thấy dòng vừa tạo.
+                // so the losing request waits for the winner's commit
+                // and receives the existing conversation id, instead of a SELECT
+                // inside a stale snapshot not seeing the just-created row.
                 int conversationId;
                 try (PreparedStatement insert = conn.prepareStatement(
                         "INSERT INTO conversations "
@@ -454,7 +488,7 @@ public class ChatDaoImplement implements ChatDao {
                 JOIN users su ON su.user_id = m.sender_id
                 WHERE (? IS NULL OR m.conversation_id = ?)
                   AND m.content LIKE ?
-                  AND m.sent_at >= cm.joined_at
+                  AND (c.is_encrypted = FALSE OR m.sent_at >= cm.joined_at)
                   AND (cm.left_at IS NULL OR m.sent_at <= cm.left_at)
                   AND (cm.history_cleared_at IS NULL OR m.sent_at > cm.history_cleared_at)
                   AND NOT EXISTS (
@@ -748,7 +782,23 @@ public class ChatDaoImplement implements ChatDao {
         try (Connection conn = DatabaseConnection.getConnection()) {
             conn.setAutoCommit(false);
             try {
+                // Khoá dòng hội thoại trước mọi kiểm tra quyền để hai thao tác
+                // đổi quyền đồng thời được tuần tự hoá, không cùng qua kiểm tra
+                // trên snapshot cũ rồi đồng thời hạ quyền admin cuối cùng.
+                if (!lockConversationRow(conn, conversationId)) {
+                    conn.rollback();
+                    return false;
+                }
                 if (!isGroupAdmin(conn, conversationId, actorId)) {
+                    conn.rollback();
+                    return false;
+                }
+                String targetRole = findActiveMemberRole(conn, conversationId, targetUserId);
+                if (targetRole == null) {
+                    conn.rollback();
+                    return false;
+                }
+                if (!admin && "ADMIN".equals(targetRole) && countActiveAdmins(conn, conversationId) <= 1) {
                     conn.rollback();
                     return false;
                 }
@@ -789,6 +839,10 @@ public class ChatDaoImplement implements ChatDao {
         try (Connection conn = DatabaseConnection.getConnection()) {
             conn.setAutoCommit(false);
             try {
+                if (!lockConversationRow(conn, conversationId)) {
+                    conn.rollback();
+                    return false;
+                }
                 if (!isGroupAdmin(conn, conversationId, actorId)) {
                     conn.rollback();
                     return false;
@@ -802,6 +856,11 @@ public class ChatDaoImplement implements ChatDao {
                     updated = stmt.executeUpdate();
                 }
                 if (updated == 0) {
+                    conn.rollback();
+                    return false;
+                }
+                if (countActiveAdmins(conn, conversationId) == 0) {
+                    // Không bao giờ để nhóm mất hết ADMIN đang hoạt động.
                     conn.rollback();
                     return false;
                 }
@@ -863,6 +922,39 @@ public class ChatDaoImplement implements ChatDao {
         }
     }
 
+    private static boolean lockConversationRow(Connection conn, int conversationId) throws SQLException {
+        try (PreparedStatement stmt = conn.prepareStatement(
+                "SELECT 1 FROM conversations WHERE conversation_id = ? FOR UPDATE")) {
+            stmt.setInt(1, conversationId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    private static String findActiveMemberRole(Connection conn, int conversationId, int userId) throws SQLException {
+        try (PreparedStatement stmt = conn.prepareStatement(
+                "SELECT member_role FROM conversation_members "
+                        + "WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL")) {
+            stmt.setInt(1, conversationId);
+            stmt.setInt(2, userId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        }
+    }
+
+    private static int countActiveAdmins(Connection conn, int conversationId) throws SQLException {
+        try (PreparedStatement stmt = conn.prepareStatement(
+                "SELECT COUNT(*) FROM conversation_members "
+                        + "WHERE conversation_id = ? AND member_role = 'ADMIN' AND left_at IS NULL")) {
+            stmt.setInt(1, conversationId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        }
+    }
+
     private static boolean isGroupAdmin(Connection conn, int conversationId, int userId) throws SQLException {
         try (PreparedStatement stmt = conn.prepareStatement(
                 "SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ? "
@@ -896,9 +988,9 @@ public class ChatDaoImplement implements ChatDao {
     }
 
     /**
-     * Xoay khoá nhóm trong transaction hiện tại: tăng phiên bản, cập nhật
-     * conversation và lưu khoá mới đã bọc cho đúng tập thành viên đang hoạt
-     * động. Trả false (để caller rollback) nếu tập khoá bọc không khớp.
+     * Rotates the group key inside the current transaction: bumps the version, updates
+     * the conversation, and stores the new wrapped key for exactly the active member set.
+     * Returns false (so the caller rolls back) if the wrapped-key set does not match.
      */
     private static boolean isEncryptedLocked(Connection conn, int conversationId) throws SQLException {
         try (PreparedStatement stmt = conn.prepareStatement(

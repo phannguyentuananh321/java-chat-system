@@ -8,31 +8,32 @@ import java.time.LocalDate;
 import java.util.Optional;
 
 /**
- * Dịch vụ hồ sơ của chính người đang đăng nhập.
+ * Profile service for the currently signed-in user themself.
  *
- * <p>Cố ý <b>không</b> nhận {@code userId} từ UI: service tự lấy id từ
- * {@link edu.hcmus.chat.user.session.SessionContext}. Nhờ vậy không có đường
- * nào để giao diện sửa hồ sơ của người khác.</p>
+ * <p>Deliberately takes <b>no</b> {@code userId} from the UI: the service reads the id from
+ * {@link edu.hcmus.chat.user.session.SessionContext}. There is therefore no way
+ * for the UI to edit someone else's profile.</p>
  */
 public interface UserProfileService {
 
     /**
-     * @return hồ sơ của người đang đăng nhập; rỗng nếu chưa đăng nhập hoặc tài
-     * khoản không còn tồn tại
-     * @throws DataAccessException khi không đọc được CSDL. Không nuốt lỗi
-     * thành {@link Optional#empty()} để UI phân biệt "không có dữ liệu" với
-     * "tải dữ liệu thất bại".
+     * @return the signed-in user's profile; empty if signed out or the account
+     * no longer exists
+     * @throws DataAccessException when the database cannot be read. Never swallowed
+     * into {@link Optional#empty()}, so the UI can tell "no data" from
+     * "load failed".
      */
     Optional<UserProfile> getCurrentProfile();
 
     /**
-     * Cập nhật hồ sơ của người đang đăng nhập.
+     * Updates the signed-in user's profile.
      *
-     * @param expectedVersion version đã đọc được trước đó; phải truyền đúng
-     *                        giá trị này để tránh ghi đè thay đổi của thiết bị khác
+     * @param expectedVersion the version read earlier; must be passed back exactly
+     *                        to avoid overwriting another device's changes
      */
     ProfileUpdateResult updateCurrentProfile(int expectedVersion,
                                              String fullName,
+                                             String email,
                                              String address,
                                              LocalDate dateOfBirth,
                                              GenderType gender);

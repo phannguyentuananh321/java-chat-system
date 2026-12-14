@@ -34,10 +34,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Kiểm chứng xác thực phía server của socket chat: /chat/login phải đối
- * chiếu BCrypt trong DB, identity bị bind từ bản ghi đã xác minh, và mọi
- * request sau đó không cho phép client tự khai userId của người khác.
- * Chỉ chạy khi {@code CHAT_IT_DB=true}.
+ * Verifies server-side socket-chat authentication: /chat/login must
+ * BCrypt-check against the DB, identity binds from the verified record, and every
+ * later request must not let the client claim another user's id.
+ * Runs only when {@code CHAT_IT_DB=true}.
  */
 class ChatSocketSecurityIntegrationTest {
 
@@ -73,7 +73,7 @@ class ChatSocketSecurityIntegrationTest {
             try {
                 client.close();
             } catch (Exception ignored) {
-                // đóng client test, lỗi bỏ qua
+                // closing test clients; errors ignored
             }
         });
         clients.clear();
@@ -81,6 +81,9 @@ class ChatSocketSecurityIntegrationTest {
             server.close();
         }
         SessionContext.signOut();
+        if (createdUserIds.isEmpty() && createdConversationIds.isEmpty()) {
+            return;
+        }
         try (Connection connection = DatabaseConnection.getConnection()) {
             for (int conversationId : createdConversationIds) {
                 execute(connection, "DELETE FROM conversations WHERE conversation_id = ?", conversationId);
@@ -105,8 +108,8 @@ class ChatSocketSecurityIntegrationTest {
     @Test
     void claimedUserIdOfAnotherUserIsRejected() throws Exception {
         try (ApClient client = connect()) {
-            // Mật khẩu đúng của Bob nhưng khai userId của Alice: server phải từ chối
-            // vì userId đã xác minh (Bob) không khớp userId tự khai (Alice).
+            // Bob's correct password but Alice's claimed userId: the server must reject
+            // because the verified userId (Bob) differs from the claimed one (Alice).
             ApException error = assertThrows(ApException.class,
                     () -> loginRaw(client, aliceId, usernamesById.get(bobId), BOB_PASSWORD));
             assertEquals(401, error.statusCode());

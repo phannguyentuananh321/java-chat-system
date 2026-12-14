@@ -3,9 +3,9 @@ package edu.hcmus.chat.user.service;
 import java.util.Objects;
 
 /**
- * Cấu hình kết nối SMTP, chỉ được nạp từ biến môi trường bởi
- * {@link EmailSenderFactory} — thông tin đăng nhập không bao giờ nằm trong
- * source code hay file cấu hình commit lên git.
+ * SMTP connection configuration, loaded only from environment variables by
+ * {@link EmailSenderFactory} — credentials never live in
+ * source code or any config file committed to git.
  */
 public record SmtpConfig(
         String host,

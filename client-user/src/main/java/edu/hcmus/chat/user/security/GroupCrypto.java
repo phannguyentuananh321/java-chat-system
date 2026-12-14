@@ -21,26 +21,26 @@ import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
 
 /**
- * Mật mã cho chat nhóm có mã hoá đầu-cuối ở mức ứng dụng:
+ * Application-level end-to-end encryption for group chat:
  *
  * <ul>
- *   <li>Mỗi tài khoản có cặp khoá RSA-2048; private key được mã hoá bằng
- *       khoá suy từ mật khẩu người dùng (PBKDF2 + AES-GCM) trước khi lưu DB,
- *       chỉ được giải mã trong bộ nhớ lúc đăng nhập thành công.</li>
- *   <li>Mỗi nhóm có khoá đối xứng AES-256 theo phiên bản; khoá nhóm được
- *       bọc (wrap) bằng public key của từng thành viên (RSA-OAEP) và lưu
- *       trong `conversation_member_keys`. Thêm/thoát thành viên đều xoay
- *       khoá sang phiên bản mới.</li>
- *   <li>Tin nhắn mã hoá bằng AES-GCM với IV ngẫu nhiên từng tin; máy chủ
- *       chỉ lưu và chuyển ciphertext, không có plaintext hay khóa nhóm
- *       dạng rõ trên máy chủ sau khi nhóm được tạo ở phía client.</li>
+ *   <li>Each account has an RSA-2048 key pair; the private key is encrypted with
+ *       a key derived from the user's password (PBKDF2 + AES-GCM) before being stored,
+ *       and is decrypted in memory only after a successful login.</li>
+ *   <li>Each group has a versioned AES-256 symmetric key; the group key is
+ *       wrapped with each member's public key (RSA-OAEP) and stored
+ *       in `conversation_member_keys`. Adding/removing members rotates
+ * the key to a new version.</li>
+ *   <li>Messages are AES-GCM encrypted with a fresh random IV each; the server
+ *       only stores and forwards ciphertext — no plaintext or group key
+ * in plain form on the server after the client creates the group.</li>
  * </ul>
  *
- * <p>Giới hạn đã biết: đặt lại mật khẩu bằng email làm mật khẩu cũ (vốn là
- * chìa mở private key) không còn dùng được nữa, nên private key cũ thành
- * không thể khôi phục — lịch sử nhóm đã mã hoá bằng khoá cũ sẽ không đọc
- * được nữa và lần đăng nhập kế tiếp sẽ tự sinh cặp khoá mới thay thế.
- * Đây là đánh đổi cố hữu của E2EE không có cơ chế khôi phục khoá.</p>
+ * <p>Known limitation: resetting the password by email destroys the old password (which was
+ * the key that unlocks the private key), so the old private key becomes
+ * unrecoverable — encrypted group history under the old key can no longer be read
+ * and the next login generates a replacement key pair.
+ * This is the inherent trade-off of E2EE without a key-recovery mechanism.</p>
  */
 public final class GroupCrypto {
 
