@@ -158,6 +158,13 @@ class ChatMainPanelLlmIntegrationTest {
         selectConversation(panel, directId);
         assertTrue(findButton(panel, "Gợi ý AI").isEnabled(),
                 "direct chat with messages must allow AI");
+
+        assertFalse(findButton(panel, "Xóa đã chọn").isVisible(),
+                "delete-selected must stay hidden until selection mode is entered");
+        JButton toggle = findButton(panel, "Chọn tin nhắn");
+        SwingUtilities.invokeAndWait(toggle::doClick);
+        assertTrue(findButton(panel, "Xóa đã chọn").isVisible(),
+                "entering selection mode must reveal the delete-selected action");
     }
 
     private int findConversationId(int userId, String name) {

@@ -277,21 +277,20 @@ public class ChatMainPanel extends JPanel {
         selectToggleButton.addActionListener(e -> toggleSelectionMode());
         deleteSelectedButton = Theme.createSecondaryButton("Xóa đã chọn");
         deleteSelectedButton.setEnabled(false);
+        deleteSelectedButton.setVisible(false);
         deleteSelectedButton.addActionListener(e -> handleDeleteSelectedMessages());
         groupManageButton = Theme.createSecondaryButton("Quản lý nhóm");
         groupManageButton.addActionListener(e -> openGroupManage());
         groupManageButton.setVisible(false);
         headerActions.add(selectToggleButton);
         headerActions.add(deleteSelectedButton);
-        headerActions.add(groupManageButton);
-        headerActions.add(reportSpamButton);
         chatHeader.add(headerActions, BorderLayout.EAST);
 
         JPanel chatTools = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         chatTools.setOpaque(false);
         messageSearchField = new JTextField();
         messageSearchField.setFont(Theme.FONT_REGULAR);
-        messageSearchField.setPreferredSize(new Dimension(220, 28));
+        messageSearchField.setPreferredSize(new Dimension(260, 28));
         messageSearchField.putClientProperty("JTextField.placeholderText", "Tìm chuỗi trong đoạn chat này...");
         JButton btnSearchInChat = Theme.createSecondaryButton("Tìm trong đoạn chat");
         btnSearchInChat.addActionListener(e -> searchInCurrentConversation());
@@ -300,7 +299,17 @@ public class ChatMainPanel extends JPanel {
         chatTools.add(messageSearchField);
         chatTools.add(btnSearchInChat);
         chatTools.add(btnClearHistory);
-        chatHeader.add(chatTools, BorderLayout.SOUTH);
+
+        JPanel conversationActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        conversationActions.setOpaque(false);
+        conversationActions.add(groupManageButton);
+        conversationActions.add(reportSpamButton);
+
+        JPanel toolsRow = new JPanel(new BorderLayout(10, 0));
+        toolsRow.setOpaque(false);
+        toolsRow.add(chatTools, BorderLayout.WEST);
+        toolsRow.add(conversationActions, BorderLayout.EAST);
+        chatHeader.add(toolsRow, BorderLayout.SOUTH);
 
         chatPanel.add(chatHeader, BorderLayout.NORTH);
 
@@ -512,7 +521,12 @@ public class ChatMainPanel extends JPanel {
         }
         if (deleteSelectedButton != null) {
             deleteSelectedButton.setEnabled(false);
+            deleteSelectedButton.setVisible(false);
             deleteSelectedButton.setText("Xóa đã chọn");
+            if (deleteSelectedButton.getParent() != null) {
+                deleteSelectedButton.getParent().revalidate();
+                deleteSelectedButton.getParent().repaint();
+            }
         }
         activeChatTitleLabel.setText(contact.name());
 
@@ -600,7 +614,12 @@ public class ChatMainPanel extends JPanel {
             bubble.setSelectedVisual(false);
         });
         selectToggleButton.setText(selectionMode ? "Hủy chọn" : "Chọn tin nhắn");
+        deleteSelectedButton.setVisible(selectionMode);
         updateDeleteSelectedButton();
+        if (deleteSelectedButton.getParent() != null) {
+            deleteSelectedButton.getParent().revalidate();
+            deleteSelectedButton.getParent().repaint();
+        }
     }
 
     private void toggleMessageSelection(long messageId) {
@@ -618,6 +637,7 @@ public class ChatMainPanel extends JPanel {
             return;
         }
         boolean hasSelection = !selectedMessageIds.isEmpty();
+        deleteSelectedButton.setVisible(selectionMode);
         deleteSelectedButton.setEnabled(selectionMode && hasSelection);
         deleteSelectedButton.setText(hasSelection
                 ? "Xóa đã chọn (" + selectedMessageIds.size() + ")"
