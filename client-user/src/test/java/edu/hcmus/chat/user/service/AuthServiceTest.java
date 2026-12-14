@@ -7,13 +7,12 @@ import edu.hcmus.chat.common.model.UserRole;
 import edu.hcmus.chat.common.model.UserSession;
 import edu.hcmus.chat.user.dao.DataAccessException;
 import edu.hcmus.chat.user.dao.DuplicateKeyException;
-import edu.hcmus.chat.user.dao.PasswordResetTokenDao;
+import edu.hcmus.chat.user.dao.PasswordResetRequestDao;
 import edu.hcmus.chat.user.dao.SessionDao;
 import edu.hcmus.chat.user.dao.TransactionManager;
 import edu.hcmus.chat.user.dao.TransactionWork;
 import edu.hcmus.chat.user.dao.UserDao;
 import edu.hcmus.chat.user.model.UserProfile;
-import edu.hcmus.chat.user.security.TokenUtil;
 import edu.hcmus.chat.user.session.SessionContext;
 import edu.hcmus.chat.user.session.SessionValidationResult;
 import org.junit.jupiter.api.AfterEach;
@@ -36,24 +35,27 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Unit test AuthService với DAO giả lập trong bộ nhớ.
+ * AuthService unit test with in-memory fake DAOs.
  *
- * FakeTransactionManager snapshot dữ liệu trước mỗi transaction và khôi phục
- * khi có exception, nên các test rollback kiểm tra đúng ngữ nghĩa commit/rollback
- * mà không cần CSDL thật.
+ * FakeTransactionManager snapshots data before each transaction and restores
+ * on exception, so rollback tests verify real commit/rollback semantics
+ * without a real database.
  */
 class AuthServiceTest {
 
@@ -79,7 +81,7 @@ class AuthServiceTest {
                 UserRole.USER, null, null, LocalDateTime.now(clock), null, null));
 
         Fakes fakes = new Fakes(store);
-        service = new AuthServiceImplement(fakes.userDao, fakes.sessionDao, fakes.tokenDao,
+        service = new AuthServiceImplement(fakes.userDao, fakes.sessionDao, fakes.resetRequestDao,
                 fakes.transactionManager, emailSender, clock);
     }
 
@@ -135,6 +137,36 @@ class AuthServiceTest {
     }
 
     @Test
+    void registerRejectsShortPassword() {
+        int usersBefore = store.usersById.size();
+
+        assertFalse(service.register("bob2", "abc1234", "Bob", "bob2@example.com",
+                "", null, GenderType.MALE));
+        assertFalse(service.register("bob2", "a".repeat(73), "Bob", "bob2@example.com",
+                "", null, GenderType.MALE),
+                "mật khẩu vượt 72 byte UTF-8 của BCrypt cũng phải bị chặn ở Service");
+
+        assertEquals(usersBefore, store.usersById.size(),
+                "mật khẩu dưới 8 ký tự phải bị chặn ở Service trước khi lưu");
+    }
+
+    @Test
+    void registerRejectsInvalidUsernameAndEmail() {
+        int usersBefore = store.usersById.size();
+
+        assertFalse(service.register("ab", OLD_PASSWORD, "Bob", "bob@example.com",
+                "", null, GenderType.MALE), "username 2 ký tự");
+        assertFalse(service.register("b o b", OLD_PASSWORD, "Bob", "bob@example.com",
+                "", null, GenderType.MALE), "username chứa dấu cách");
+        assertFalse(service.register("bob3", OLD_PASSWORD, "Bob", "bob-at-example.com",
+                "", null, GenderType.MALE), "email thiếu @");
+        assertFalse(service.register("bob4", OLD_PASSWORD, "Bob", "bob@localhost",
+                "", null, GenderType.MALE), "email thiếu domain cấp cao");
+
+        assertEquals(usersBefore, store.usersById.size());
+    }
+
+    @Test
     void twoConcurrentRegistrationsWithSameEmailCreateOnlyOneUser() throws Exception {
         ExecutorService executor = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);
@@ -163,20 +195,32 @@ class AuthServiceTest {
     // ------------------------------------------------------- request reset
 
     @Test
-    void requestResetStoresTokenAndDoesNotChangePassword() {
-        String hashBefore = store.usersById.get(1).passwordHash();
+    void requestResetActivatesTemporaryPasswordAndClosesSessions() {
+        long openSession = createSession(1, START);
 
         assertTrue(service.requestPasswordReset("alice@example.com"));
 
-        assertEquals(hashBefore, store.usersById.get(1).passwordHash());
-        assertEquals(1, store.tokens.size());
-        assertNotNull(emailSender.lastToken);
+        assertNotNull(emailSender.lastTemporaryPassword);
         assertEquals("alice@example.com", emailSender.lastEmail);
-        assertTrue(store.tokens.values().stream().allMatch(token -> token.consumedAt == null));
+        assertEquals(1, store.pendingRequests.size());
+        FakePendingRequest pending = store.pendingRequests.values().iterator().next();
+        assertNotEquals(emailSender.lastTemporaryPassword, pending.hash,
+                "DB chỉ lưu BCrypt hash, không lưu mật khẩu tạm dạng rõ");
+        assertTrue(BCrypt.checkpw(emailSender.lastTemporaryPassword, pending.hash));
+        assertNotNull(pending.consumedAt, "yêu cầu chờ phải bị tiêu thụ khi kích hoạt");
+
+        User updated = store.usersById.get(1);
+        assertTrue(BCrypt.checkpw(emailSender.lastTemporaryPassword, updated.passwordHash()),
+                "đăng nhập bằng mật khẩu tạm trong email phải được");
+        assertFalse(BCrypt.checkpw(OLD_PASSWORD, updated.passwordHash()),
+                "mật khẩu cũ không còn dùng được sau khi kích hoạt");
+        assertFalse(updated.mustChangePassword(), "must_change_password giữ FALSE theo quyết định đã chốt");
+        assertNotNull(store.sessions.get(openSession).logoutAt, "mọi phiên cũ phải bị đóng khi kích hoạt");
+        assertTrue(service.login("alice", emailSender.lastTemporaryPassword));
     }
 
     @Test
-    void requestResetEmailFailureInvalidatesTokenAndKeepsPassword() {
+    void requestResetEmailFailureInvalidatesPendingAndKeepsOldPassword() {
         String hashBefore = store.usersById.get(1).passwordHash();
         emailSender.fail = true;
 
@@ -184,9 +228,20 @@ class AuthServiceTest {
 
         assertEquals(hashBefore, store.usersById.get(1).passwordHash(),
                 "email lỗi không được làm đổi mật khẩu");
-        assertEquals(1, store.tokens.size(), "token vẫn còn dòng lịch sử");
-        assertTrue(store.tokens.values().stream().allMatch(token -> token.consumedAt != null),
-                "token phải bị vô hiệu hoá khi không gửi được email");
+        assertEquals(1, store.pendingRequests.size(), "yêu cầu chờ vẫn còn dòng lịch sử");
+        assertTrue(store.pendingRequests.values().stream().allMatch(pending -> pending.consumedAt != null),
+                "yêu cầu chờ phải bị vô hiệu hoá khi không gửi được email");
+        assertTrue(service.login("alice", OLD_PASSWORD),
+                "mật khẩu cũ vẫn đăng nhập được sau khi gửi email thất bại");
+    }
+
+    @Test
+    void requestResetUnknownEmailReturnsTrueWithoutCreatingPending() {
+        assertTrue(service.requestPasswordReset("nobody@example.com"),
+                "email không tồn tại vẫn trả thành công giả như trước");
+
+        assertTrue(store.pendingRequests.isEmpty());
+        assertEquals(0, emailSender.sendCalls.get(), "không gửi email cho tài khoản không tồn tại");
     }
 
     @Test
@@ -194,7 +249,7 @@ class AuthServiceTest {
         assertTrue(service.requestPasswordReset("alice@example.com"));
         assertFalse(service.requestPasswordReset("alice@example.com"));
 
-        assertEquals(1, store.tokens.size());
+        assertEquals(1, store.pendingRequests.size());
     }
 
     @Test
@@ -207,7 +262,7 @@ class AuthServiceTest {
 
         assertFalse(service.requestPasswordReset("alice@example.com"),
                 "yêu cầu thứ 6 trong một giờ phải bị chặn");
-        assertEquals(5, store.tokens.size());
+        assertEquals(5, store.pendingRequests.size());
     }
 
     @Test
@@ -218,87 +273,93 @@ class AuthServiceTest {
         }
         assertFalse(service.requestPasswordReset("alice@example.com"));
 
-        // Trượt qua mốc 1 giờ của yêu cầu đầu tiên
+        // Slide past the 1-hour mark of the first request
         clock.advance(Duration.ofMinutes(60));
         assertTrue(service.requestPasswordReset("alice@example.com"));
     }
 
-    // ------------------------------------------------------- confirm reset
+    // ------------------------------------------------- temporary-password activation
 
     @Test
-    void confirmResetUpdatesPasswordClosesAllSessionsAndConsumesToken() {
+    void requestResetActivationFailureKeepsOldPasswordAndOpenSession() {
         long openSession = createSession(1, START);
-        assertTrue(service.requestPasswordReset("alice@example.com"));
-
-        assertTrue(service.confirmPasswordReset(emailSender.lastToken, NEW_PASSWORD));
-
-        User updated = store.usersById.get(1);
-        assertTrue(BCrypt.checkpw(NEW_PASSWORD, updated.passwordHash()));
-        assertFalse(BCrypt.checkpw(OLD_PASSWORD, updated.passwordHash()));
-        assertNotNull(store.sessions.get(openSession).logoutAt, "reset phải đóng mọi phiên");
-        assertNotNull(store.tokens.values().iterator().next().consumedAt);
-        assertTrue(service.login("alice", NEW_PASSWORD));
-    }
-
-    @Test
-    void confirmResetRollsBackWhenPasswordUpdateFails() {
-        long openSession = createSession(1, START);
-        assertTrue(service.requestPasswordReset("alice@example.com"));
         String hashBefore = store.usersById.get(1).passwordHash();
         store.failNextPasswordUpdate = true;
 
-        assertFalse(service.confirmPasswordReset(emailSender.lastToken, NEW_PASSWORD));
+        assertFalse(service.requestPasswordReset("alice@example.com"),
+                "gửi email thành công nhưng kích hoạt lỗi DB phải trả thất bại, không báo thành công giả");
 
-        assertEquals(hashBefore, store.usersById.get(1).passwordHash());
+        assertEquals(hashBefore, store.usersById.get(1).passwordHash(),
+                "transaction kích hoạt rollback nên mật khẩu cũ giữ nguyên");
         assertNull(store.sessions.get(openSession).logoutAt,
-                "session không được đóng khi mật khẩu chưa đổi");
-        assertNull(store.tokens.values().iterator().next().consumedAt,
-                "token phải được rollback, không bị tiêu thụ");
+                "session không được đóng khi kích hoạt thất bại");
+        assertEquals(1, store.pendingRequests.size());
+        assertTrue(store.pendingRequests.values().iterator().next().consumedAt != null,
+                "mật khẩu tạm đã gửi nhưng kích hoạt lỗi phải bị vô hiệu hoá, không để lại yêu cầu chờ chết");
+        assertTrue(service.login("alice", OLD_PASSWORD));
+        assertFalse(service.login("alice", emailSender.lastTemporaryPassword),
+                "mật khẩu tạm trong email chưa được kích hoạt thì không dùng được");
     }
 
     @Test
-    void confirmResetRejectsExpiredTokenWithoutChangingPassword() {
-        assertTrue(service.requestPasswordReset("alice@example.com"));
+    void expiredPendingDoesNotActivateAfterSlowSend() throws Exception {
         String hashBefore = store.usersById.get(1).passwordHash();
+        emailSender.sendEntered = new CountDownLatch(1);
+        emailSender.sendRelease = new CountDownLatch(1);
 
-        clock.advance(Duration.ofMinutes(16));
-
-        assertFalse(service.confirmPasswordReset(emailSender.lastToken, NEW_PASSWORD));
-        assertEquals(hashBefore, store.usersById.get(1).passwordHash());
-        assertNull(store.tokens.values().iterator().next().consumedAt);
-    }
-
-    @Test
-    void confirmResetRejectsReusedToken() {
-        assertTrue(service.requestPasswordReset("alice@example.com"));
-        assertTrue(service.confirmPasswordReset(emailSender.lastToken, NEW_PASSWORD));
-
-        assertFalse(service.confirmPasswordReset(emailSender.lastToken, "anotherPassword789"));
-    }
-
-    @Test
-    void twoConcurrentConfirmRequestsWithSameTokenOnlyOneSucceeds() throws Exception {
-        assertTrue(service.requestPasswordReset("alice@example.com"));
-        String token = emailSender.lastToken;
-
-        ExecutorService executor = Executors.newFixedThreadPool(2);
-        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
-            Future<Boolean> first = executor.submit(() -> {
-                start.await();
-                return service.confirmPasswordReset(token, NEW_PASSWORD);
-            });
-            Future<Boolean> second = executor.submit(() -> {
-                start.await();
-                return service.confirmPasswordReset(token, "anotherPassword789");
-            });
-            start.countDown();
+            Future<Boolean> request = executor.submit(
+                    () -> service.requestPasswordReset("alice@example.com"));
+            assertTrue(emailSender.sendEntered.await(10, TimeUnit.SECONDS),
+                    "yêu cầu chờ phải được tạo trước khi gửi email");
 
-            boolean firstResult = first.get(10, TimeUnit.SECONDS);
-            boolean secondResult = second.get(10, TimeUnit.SECONDS);
-            assertTrue(firstResult ^ secondResult, "chỉ một yêu cầu được tiêu thụ token");
-            assertEquals(1, store.tokens.values().stream().filter(t -> t.consumedAt != null).count());
+            clock.advance(Duration.ofMinutes(16));
+            emailSender.sendRelease.countDown();
+
+            assertFalse(request.get(10, TimeUnit.SECONDS),
+                    "yêu cầu chờ đã hết hạn không được kích hoạt dù email gửi thành công");
         } finally {
+            emailSender.sendRelease.countDown();
+            executor.shutdownNow();
+        }
+
+        assertEquals(hashBefore, store.usersById.get(1).passwordHash(),
+                "mật khẩu cũ giữ nguyên khi pending hết hạn");
+        assertTrue(service.login("alice", OLD_PASSWORD));
+    }
+
+    @Test
+    void supersededPendingCannotActivateAfterNewerRequest() throws Exception {
+        emailSender.sendEntered = new CountDownLatch(1);
+        emailSender.sendRelease = new CountDownLatch(1);
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        String firstTemporaryPassword;
+        try {
+            Future<Boolean> firstRequest = executor.submit(
+                    () -> service.requestPasswordReset("alice@example.com"));
+            assertTrue(emailSender.sendEntered.await(10, TimeUnit.SECONDS),
+                    "yêu cầu đầu phải tạo pending rồi chặn ở bước gửi");
+            firstTemporaryPassword = emailSender.sentPasswords.get(0);
+
+            // Past the 60-second cooldown: a second request creates a new pending one, invalidating
+            // the first and activating immediately (the sender blocks only the first call).
+            clock.advance(Duration.ofSeconds(61));
+            assertTrue(service.requestPasswordReset("alice@example.com"));
+            String secondTemporaryPassword = emailSender.sentPasswords.get(1);
+
+            emailSender.sendRelease.countDown();
+            assertFalse(firstRequest.get(10, TimeUnit.SECONDS),
+                    "pending cũ đã bị thay thế không được kích hoạt muộn");
+
+            assertTrue(BCrypt.checkpw(secondTemporaryPassword, store.usersById.get(1).passwordHash()),
+                    "mật khẩu đang hiệu lực phải là của yêu cầu mới nhất");
+            assertFalse(BCrypt.checkpw(firstTemporaryPassword, store.usersById.get(1).passwordHash()));
+            assertTrue(store.pendingRequests.values().stream().allMatch(p -> p.consumedAt != null),
+                    "cả hai pending đều đã kết thúc (một bị thay thế, một được kích hoạt)");
+        } finally {
+            emailSender.sendRelease.countDown();
             executor.shutdownNow();
         }
     }
@@ -353,6 +414,22 @@ class AuthServiceTest {
         assertFalse(service.changePassword("alice", "wrong", NEW_PASSWORD, currentSession));
 
         assertEquals(hashBefore, store.usersById.get(1).passwordHash());
+    }
+
+    @Test
+    void changePasswordRejectsShortNewPassword() {
+        long currentSession = createSession(1, START);
+        long otherSession = createSession(1, START);
+        String hashBefore = store.usersById.get(1).passwordHash();
+
+        assertFalse(service.changePassword("alice", OLD_PASSWORD, "abc1234", currentSession));
+        assertFalse(service.changePassword("alice", OLD_PASSWORD, "a".repeat(73), currentSession),
+                "mật khẩu mới vượt 72 byte UTF-8 của BCrypt cũng bị chặn ở Service");
+
+        assertEquals(hashBefore, store.usersById.get(1).passwordHash(),
+                "mật khẩu mới dưới 8 ký tự phải bị chặn ở Service");
+        assertNull(store.sessions.get(otherSession).logoutAt,
+                "phiên khác không được thu hồi khi đổi mật khẩu bị từ chối");
     }
 
     @Test
@@ -580,7 +657,7 @@ class AuthServiceTest {
         assertEquals(SessionValidationResult.EXPIRED, service.touchSession());
     }
 
-    // ------------------------------------------- heartbeat / phiên bị thay thế
+    // ------------------------------------------- heartbeat / superseded sessions
 
     @Test
     void staleSessionIdIsSupersededWithoutTouchingNewSession() {
@@ -644,13 +721,13 @@ class AuthServiceTest {
     private static final class Fakes {
         final FakeUserDao userDao;
         final FakeSessionDao sessionDao;
-        final FakePasswordResetTokenDao tokenDao;
+        final FakePasswordResetRequestDao resetRequestDao;
         final FakeTransactionManager transactionManager;
 
         Fakes(FakeStore store) {
             this.userDao = new FakeUserDao(store);
             this.sessionDao = new FakeSessionDao(store);
-            this.tokenDao = new FakePasswordResetTokenDao(store);
+            this.resetRequestDao = new FakePasswordResetRequestDao(store);
             this.transactionManager = new FakeTransactionManager(store);
         }
     }
@@ -658,14 +735,14 @@ class AuthServiceTest {
     private static final class FakeStore {
         int nextUserId = 1;
         long nextSessionId = 1;
-        long nextTokenId = 1;
+        long nextRequestId = 1;
         final Map<Integer, User> usersById = new LinkedHashMap<>();
         final Map<String, Integer> userIdByUsername = new HashMap<>();
         final Map<String, Integer> userIdByEmail = new HashMap<>();
         final Map<Long, FakeSession> sessions = new LinkedHashMap<>();
-        final Map<Long, FakeToken> tokens = new LinkedHashMap<>();
+        final Map<Long, FakePendingRequest> pendingRequests = new LinkedHashMap<>();
 
-        // công tắc lỗi dùng cho test, không nằm trong snapshot
+        // fault switches used by tests only, kept out of snapshots
         boolean failNextPasswordUpdate;
         boolean failNextCloseSessions;
         boolean failNextCloseSession;
@@ -686,7 +763,7 @@ class AuthServiceTest {
             FakeStore copy = new FakeStore();
             copy.nextUserId = nextUserId;
             copy.nextSessionId = nextSessionId;
-            copy.nextTokenId = nextTokenId;
+            copy.nextRequestId = nextRequestId;
             copy.usersById.putAll(usersById);
             copy.userIdByUsername.putAll(userIdByUsername);
             copy.userIdByEmail.putAll(userIdByEmail);
@@ -694,9 +771,9 @@ class AuthServiceTest {
                 copy.sessions.put(session.id, new FakeSession(session.id, session.userId,
                         session.loginAt, session.lastSeenAt, session.logoutAt));
             }
-            for (FakeToken token : tokens.values()) {
-                copy.tokens.put(token.id, new FakeToken(token.id, token.userId, token.hash,
-                        token.requestedAt, token.expiresAt, token.consumedAt, token.attempts));
+            for (FakePendingRequest pending : pendingRequests.values()) {
+                copy.pendingRequests.put(pending.id, new FakePendingRequest(pending.id, pending.userId,
+                        pending.hash, pending.requestedAt, pending.expiresAt, pending.consumedAt));
             }
             return copy;
         }
@@ -704,7 +781,7 @@ class AuthServiceTest {
         void restore(FakeStore snapshot) {
             nextUserId = snapshot.nextUserId;
             nextSessionId = snapshot.nextSessionId;
-            nextTokenId = snapshot.nextTokenId;
+            nextRequestId = snapshot.nextRequestId;
             usersById.clear();
             usersById.putAll(snapshot.usersById);
             userIdByUsername.clear();
@@ -716,10 +793,10 @@ class AuthServiceTest {
                 sessions.put(session.id, new FakeSession(session.id, session.userId,
                         session.loginAt, session.lastSeenAt, session.logoutAt));
             }
-            tokens.clear();
-            for (FakeToken token : snapshot.tokens.values()) {
-                tokens.put(token.id, new FakeToken(token.id, token.userId, token.hash,
-                        token.requestedAt, token.expiresAt, token.consumedAt, token.attempts));
+            pendingRequests.clear();
+            for (FakePendingRequest pending : snapshot.pendingRequests.values()) {
+                pendingRequests.put(pending.id, new FakePendingRequest(pending.id, pending.userId,
+                        pending.hash, pending.requestedAt, pending.expiresAt, pending.consumedAt));
             }
         }
     }
@@ -740,24 +817,22 @@ class AuthServiceTest {
         }
     }
 
-    private static final class FakeToken {
+    private static final class FakePendingRequest {
         final long id;
         final int userId;
         final String hash;
         final Instant requestedAt;
         final Instant expiresAt;
         Instant consumedAt;
-        int attempts;
 
-        FakeToken(long id, int userId, String hash, Instant requestedAt, Instant expiresAt,
-                  Instant consumedAt, int attempts) {
+        FakePendingRequest(long id, int userId, String hash, Instant requestedAt, Instant expiresAt,
+                           Instant consumedAt) {
             this.id = id;
             this.userId = userId;
             this.hash = hash;
             this.requestedAt = requestedAt;
             this.expiresAt = expiresAt;
             this.consumedAt = consumedAt;
-            this.attempts = attempts;
         }
     }
 
@@ -820,7 +895,7 @@ class AuthServiceTest {
         }
 
         @Override
-        public int updateProfile(Connection connection, int userId, String fullName, String address,
+        public int updateProfile(Connection connection, int userId, String fullName, String email, String address,
                                  LocalDate dateOfBirth, GenderType gender, int expectedVersion) {
             throw new UnsupportedOperationException("AuthServiceTest không kiểm thử hồ sơ");
         }
@@ -847,6 +922,32 @@ class AuthServiceTest {
         @Override
         public int updatePasswordByUserId(int userId, String passwordHash, boolean mustChangePassword) {
             return updatePasswordByUserId(null, userId, passwordHash, mustChangePassword);
+        }
+
+        @Override
+        public int updateUserKeys(int userId, String publicKey, String encryptedPrivateKey) {
+            User user = store.usersById.get(userId);
+            if (user == null) {
+                return 0;
+            }
+            store.usersById.put(userId, new User(user.userId(), user.username(), user.passwordHash(),
+                    user.mustChangePassword(), user.fullName(), user.email(), user.address(),
+                    user.dateOfBirth(), user.gender(), user.accountStatus(), user.role(),
+                    publicKey, encryptedPrivateKey, user.createdAt(), user.updatedAt(), user.deletedAt()));
+            return 1;
+        }
+
+        @Override
+        public int updateEncryptedPrivateKey(Connection connection, int userId, String encryptedPrivateKey) {
+            User user = store.usersById.get(userId);
+            if (user == null) {
+                return 0;
+            }
+            store.usersById.put(userId, new User(user.userId(), user.username(), user.passwordHash(),
+                    user.mustChangePassword(), user.fullName(), user.email(), user.address(),
+                    user.dateOfBirth(), user.gender(), user.accountStatus(), user.role(),
+                    user.publicKey(), encryptedPrivateKey, user.createdAt(), user.updatedAt(), user.deletedAt()));
+            return 1;
         }
     }
 
@@ -958,25 +1059,27 @@ class AuthServiceTest {
         }
     }
 
-    private static final class FakePasswordResetTokenDao implements PasswordResetTokenDao {
+    private static final class FakePasswordResetRequestDao implements PasswordResetRequestDao {
         private final FakeStore store;
 
-        FakePasswordResetTokenDao(FakeStore store) {
+        FakePasswordResetRequestDao(FakeStore store) {
             this.store = store;
         }
 
         @Override
-        public void insertToken(Connection connection, int userId, String tokenHash,
-                                Instant requestedAt, Instant expiresAt) {
-            long id = store.nextTokenId++;
-            store.tokens.put(id, new FakeToken(id, userId, tokenHash, requestedAt, expiresAt, null, 0));
+        public long insertPending(Connection connection, int userId, String pendingPasswordHash,
+                                  Instant requestedAt, Instant expiresAt) {
+            long id = store.nextRequestId++;
+            store.pendingRequests.put(id,
+                    new FakePendingRequest(id, userId, pendingPasswordHash, requestedAt, expiresAt, null));
+            return id;
         }
 
         @Override
         public int countRequestsSince(Connection connection, int userId, Instant since) {
             int count = 0;
-            for (FakeToken token : store.tokens.values()) {
-                if (token.userId == userId && !token.requestedAt.isBefore(since)) {
+            for (FakePendingRequest pending : store.pendingRequests.values()) {
+                if (pending.userId == userId && !pending.requestedAt.isBefore(since)) {
                     count++;
                 }
             }
@@ -984,70 +1087,51 @@ class AuthServiceTest {
         }
 
         @Override
-        public Optional<ResetToken> findForUpdate(Connection connection, String tokenHash) {
-            return findByHash(tokenHash);
-        }
-
-        @Override
-        public Optional<ResetToken> findByTokenHash(String tokenHash) {
-            return findByHash(tokenHash);
-        }
-
-        private Optional<ResetToken> findByHash(String tokenHash) {
-            for (FakeToken token : store.tokens.values()) {
-                if (token.hash.equals(tokenHash)) {
-                    return Optional.of(new ResetToken(token.id, token.userId, token.hash,
-                            token.requestedAt, token.expiresAt, token.consumedAt, token.attempts));
-                }
+        public Optional<PendingReset> findPendingForUpdate(Connection connection, long requestId) {
+            FakePendingRequest pending = store.pendingRequests.get(requestId);
+            if (pending == null) {
+                return Optional.empty();
             }
-            return Optional.empty();
+            return Optional.of(new PendingReset(pending.id, pending.userId, pending.hash,
+                    pending.requestedAt, pending.expiresAt, pending.consumedAt));
         }
 
         @Override
-        public synchronized boolean consume(Connection connection, long tokenId, Instant now) {
-            FakeToken token = store.tokens.get(tokenId);
-            if (token == null || token.consumedAt != null) {
+        public synchronized boolean consume(Connection connection, long requestId, Instant now) {
+            FakePendingRequest pending = store.pendingRequests.get(requestId);
+            if (pending == null || pending.consumedAt != null) {
                 return false;
             }
-            token.consumedAt = now;
+            pending.consumedAt = now;
             return true;
         }
 
         @Override
-        public void incrementAttempts(Connection connection, long tokenId) {
-            FakeToken token = store.tokens.get(tokenId);
-            if (token != null) {
-                token.attempts++;
-            }
-        }
-
-        @Override
-        public void invalidateRemaining(Connection connection, int userId, long exceptTokenId, Instant now) {
-            for (FakeToken token : store.tokens.values()) {
-                if (token.userId == userId && token.id != exceptTokenId && token.consumedAt == null) {
-                    token.consumedAt = now;
+        public void invalidateRemaining(Connection connection, int userId, long exceptRequestId, Instant now) {
+            for (FakePendingRequest pending : store.pendingRequests.values()) {
+                if (pending.userId == userId && pending.id != exceptRequestId && pending.consumedAt == null) {
+                    pending.consumedAt = now;
                 }
             }
         }
 
         @Override
-        public void invalidateByTokenHash(String tokenHash, Instant now) {
-            for (FakeToken token : store.tokens.values()) {
-                if (token.hash.equals(tokenHash) && token.consumedAt == null) {
-                    token.consumedAt = now;
-                }
+        public void invalidateById(long requestId, Instant now) {
+            FakePendingRequest pending = store.pendingRequests.get(requestId);
+            if (pending != null && pending.consumedAt == null) {
+                pending.consumedAt = now;
             }
         }
 
         @Override
         public void deleteHistoryOlderThan(Instant threshold) {
             List<Long> expired = new ArrayList<>();
-            for (FakeToken token : store.tokens.values()) {
-                if (token.requestedAt.isBefore(threshold)) {
-                    expired.add(token.id);
+            for (FakePendingRequest pending : store.pendingRequests.values()) {
+                if (pending.requestedAt.isBefore(threshold)) {
+                    expired.add(pending.id);
                 }
             }
-            expired.forEach(store.tokens::remove);
+            expired.forEach(store.pendingRequests::remove);
         }
     }
 
@@ -1059,8 +1143,8 @@ class AuthServiceTest {
         }
 
         /**
-         * synchronized mô phỏng khoá dòng của CSDL: hai transaction cùng người dùng
-         * được thực thi tuần tự, nên test đồng thời vẫn có kết quả xác định.
+         * synchronized simulates database row locking: two same-user transactions
+         * run serially, so concurrent tests stay deterministic.
          */
         @Override
         public synchronized <T> T inTransaction(TransactionWork<T> work) {
@@ -1082,13 +1166,28 @@ class AuthServiceTest {
 
     private static final class RecordingEmailSender implements EmailSender {
         String lastEmail;
-        String lastToken;
+        String lastTemporaryPassword;
         boolean fail;
+        final List<String> sentPasswords = new CopyOnWriteArrayList<>();
+        final AtomicInteger sendCalls = new AtomicInteger();
+        volatile CountDownLatch sendEntered;
+        volatile CountDownLatch sendRelease;
 
         @Override
-        public void sendResetToken(String email, String token) throws Exception {
+        public void sendTemporaryPassword(String email, String temporaryPassword) throws Exception {
+            int call = sendCalls.incrementAndGet();
             lastEmail = email;
-            lastToken = token;
+            lastTemporaryPassword = temporaryPassword;
+            sentPasswords.add(temporaryPassword);
+            if (call == 1 && sendEntered != null) {
+                sendEntered.countDown();
+                try {
+                    sendRelease.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+            }
             if (fail) {
                 throw new Exception("smtp lỗi");
             }

@@ -4,14 +4,17 @@
 # Không commit file config.properties chứa thông tin nhạy cảm lên Git.
 # ===================================================================
 
-# Cấu hình kết nối cơ sở dữ liệu MySQL (đặt config.properties cạnh file .jar)
+# Cấu hình kết nối cơ sở dữ liệu MySQL (đặt config.properties cạnh file .jar / ở thư mục làm việc khi chạy).
+# Cả client người dùng và admin đều đọc db.url/db.username/db.password từ file này;
+# biến môi trường CHAT_DB_URL / CHAT_DB_USERNAME / CHAT_DB_PASSWORD (nếu đặt) sẽ ghi đè file.
 db.url=jdbc:mysql://localhost:3306/chat_system?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Ho_Chi_Minh
 db.username=root
 db.password=
 
-# Cấu hình kết nối TCP Socket (Server sẽ được phát triển ở Phiên bản 2)
+# Cấu hình kết nối TCP Socket: client người dùng đọc từ env CHAT_SERVER_HOST / CHAT_SERVER_PORT
+# (mặc định 127.0.0.1:19090); các khoá app.server.* dưới đây chỉ để tham khảo.
 app.server.host=127.0.0.1
-app.server.port=8888
+app.server.port=19090
 
 # Cấu hình giao diện Swing
 app.ui.theme=light

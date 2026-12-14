@@ -11,8 +11,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Test riêng cho {@link JdbcTransactionManager}, dùng Connection giả để kiểm
- * soát được rollback thất bại.
+ * Dedicated {@link JdbcTransactionManager} test using a fake Connection to control
+ * the rollback-failure scenario.
  */
 class JdbcTransactionManagerTest {
 
@@ -90,8 +90,8 @@ class JdbcTransactionManagerTest {
     }
 
     /**
-     * Connection giả bằng dynamic proxy: chỉ cài các method mà transaction
-     * manager thực sự gọi.
+     * Fake connection via dynamic proxy: only the methods the transaction
+     * manager actually calls are implemented.
      */
     private static final class FakeConnection {
         final Connection connection;

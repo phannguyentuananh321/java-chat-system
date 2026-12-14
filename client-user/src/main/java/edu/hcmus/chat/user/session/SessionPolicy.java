@@ -8,36 +8,40 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 
 /**
- * Chính sách vòng đời phiên đăng nhập và token đặt lại mật khẩu.
+ * Login-session and password-reset-request lifecycle policy.
  */
 public final class SessionPolicy {
 
-    /** Không hoạt động quá 30 phút thì phiên hết hạn. */
+    /** Sessions expire after 30 minutes without activity. */
     public static final Duration IDLE_TIMEOUT = Duration.ofMinutes(30);
 
-    /** Dù có hoạt động liên tục, phiên cũng hết hạn sau 12 giờ. */
+    /** Sessions expire after 12 hours even with continuous activity. */
     public static final Duration ABSOLUTE_TIMEOUT = Duration.ofHours(12);
 
-    /** Khoảng giữa hai lần cập nhật last_seen_at. */
+    /** Interval between two last_seen_at updates. */
     public static final Duration HEARTBEAT_INTERVAL = Duration.ofSeconds(60);
 
-    /** Token đặt lại mật khẩu sống 15 phút. */
-    public static final Duration RESET_TOKEN_TTL = Duration.ofMinutes(15);
+    /**
+     * Presence (online) window: a session counts as online only when
+     * `last_seen_at` is within this window of now. This is a display-presence
+     * threshold, not a session expiry (idle remains 30 minutes).
+     */
+    public static final Duration PRESENCE_WINDOW = Duration.ofMinutes(3);
 
-    /** Hai yêu cầu đặt lại mật khẩu cách nhau ít nhất 60 giây. */
+    /** A password-reset request (temporary password awaiting activation) lives 15 minutes. */
+    public static final Duration RESET_PENDING_TTL = Duration.ofMinutes(15);
+
+    /** Reset requests are at least 60 seconds apart. */
     public static final Duration RESET_REQUEST_COOLDOWN = Duration.ofSeconds(60);
 
-    /** Tối đa 5 yêu cầu trong một giờ. */
+    /** At most 5 requests per hour. */
     public static final Duration RESET_REQUEST_WINDOW = Duration.ofHours(1);
     public static final int RESET_MAX_REQUESTS_PER_WINDOW = 5;
 
-    /** Một token chỉ được thử tối đa 5 lần. */
-    public static final int RESET_MAX_ATTEMPTS = 5;
-
     /**
-     * Lịch sử yêu cầu được giữ lâu hơn cửa sổ 1 giờ rất nhiều, để bộ đếm
-     * rate limit luôn đọc đủ dữ liệu. Token hết hạn sau 15 phút nhưng dòng
-     * lịch sử vẫn còn tới 24 giờ.
+     * Request history is kept far longer than the 1-hour window so the
+     * rate-limit count always reads complete data. Requests expire for activation after 15 minutes
+     * but history rows remain for 24 hours.
      */
     public static final Duration RESET_HISTORY_RETENTION = Duration.ofHours(24);
 

@@ -7,14 +7,13 @@ import edu.hcmus.chat.common.model.UserRole;
 import edu.hcmus.chat.user.dao.DataAccessException;
 import edu.hcmus.chat.user.dao.DatabaseConnection;
 import edu.hcmus.chat.user.dao.JdbcTransactionManager;
-import edu.hcmus.chat.user.dao.PasswordResetTokenDao;
-import edu.hcmus.chat.user.dao.PasswordResetTokenDaoImplement;
+import edu.hcmus.chat.user.dao.PasswordResetRequestDao;
+import edu.hcmus.chat.user.dao.PasswordResetRequestDaoImplement;
 import edu.hcmus.chat.user.dao.SessionDao;
 import edu.hcmus.chat.user.dao.SessionDaoImplement;
 import edu.hcmus.chat.user.dao.TransactionManager;
 import edu.hcmus.chat.user.dao.UserDao;
 import edu.hcmus.chat.user.dao.UserDaoImplement;
-import edu.hcmus.chat.user.security.TokenUtil;
 import edu.hcmus.chat.user.session.SessionContext;
 import edu.hcmus.chat.user.session.SessionValidationResult;
 import org.junit.jupiter.api.AfterEach;
@@ -49,11 +48,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Integration test AuthService với MySQL/MariaDB thật.
+ * AuthService integration test against a real MySQL/MariaDB.
  *
- * <p>Chạy khi {@code CHAT_IT_DB=true} và bảng {@code password_reset_tokens}
- * đã được tạo (xem {@code script/schema.sql}). Test dùng user riêng và dọn
- * sạch sau mỗi lần chạy.</p>
+ * <p>Runs when {@code CHAT_IT_DB=true} and the {@code password_reset_requests} table
+ * exists (see {@code script/schema.sql} or migration 003). Uses its own user
+ * and cleans up after every run.</p>
  */
 class AuthServiceMySqlIntegrationTest {
 
@@ -62,7 +61,7 @@ class AuthServiceMySqlIntegrationTest {
 
     private final UserDao userDao = new UserDaoImplement();
     private final SessionDao sessionDao = new SessionDaoImplement();
-    private final PasswordResetTokenDao tokenDao = new PasswordResetTokenDaoImplement();
+    private final PasswordResetRequestDao resetRequestDao = new PasswordResetRequestDaoImplement();
     private final TransactionManager transactionManager = new JdbcTransactionManager();
 
     private String username;
@@ -89,7 +88,7 @@ class AuthServiceMySqlIntegrationTest {
 
         clock = new MutableClock(Instant.now());
         emailSender = new RecordingEmailSender();
-        service = new AuthServiceImplement(userDao, sessionDao, tokenDao,
+        service = new AuthServiceImplement(userDao, sessionDao, resetRequestDao,
                 transactionManager, emailSender, clock);
     }
 
@@ -100,7 +99,7 @@ class AuthServiceMySqlIntegrationTest {
             return;
         }
         try (Connection connection = DatabaseConnection.getConnection()) {
-            execute(connection, "DELETE FROM password_reset_tokens WHERE user_id = ?", userId);
+            execute(connection, "DELETE FROM password_reset_requests WHERE user_id = ?", userId);
             execute(connection, "DELETE FROM user_sessions WHERE user_id = ?", userId);
             execute(connection, "DELETE FROM users WHERE user_id = ?", userId);
         } catch (SQLException e) {
@@ -109,89 +108,129 @@ class AuthServiceMySqlIntegrationTest {
     }
 
     @Test
-    void resetPasswordIsAtomicAndClosesAllSessions() {
-        long sessionId = sessionDao.createSession(userId, clock.instant());
-
-        assertTrue(service.requestPasswordReset(email));
-        assertTrue(service.confirmPasswordReset(emailSender.lastToken, NEW_PASSWORD));
-
-        assertTrue(BCrypt.checkpw(NEW_PASSWORD, userDao.findByUsername(username).orElseThrow().passwordHash()));
-        assertNotNull(sessionDao.findById(sessionId).orElseThrow().logoutAt(),
-                "reset phải đóng mọi phiên trên MySQL");
-        assertNotNull(tokenDao.findByTokenHash(TokenUtil.sha256Hex(emailSender.lastToken))
-                .orElseThrow().consumedAt(), "token phải bị tiêu thụ");
-        assertTrue(service.login(username, NEW_PASSWORD));
+    void registerRejectsInvalidInputAtServiceBeforeDatabase() {
+        assertFalse(service.register("ab", OLD_PASSWORD, "Bob", "bob@example.com",
+                "", null, edu.hcmus.chat.common.model.GenderType.MALE),
+                "username dưới 3 ký tự");
+        assertFalse(service.register("validuser", "abc1234", "Bob", "bob@example.com",
+                "", null, edu.hcmus.chat.common.model.GenderType.MALE),
+                "mật khẩu 7 ký tự");
+        assertFalse(service.register("validuser", OLD_PASSWORD, "Bob", "bob-at-example.com",
+                "", null, edu.hcmus.chat.common.model.GenderType.MALE),
+                "email thiếu @");
+        assertTrue(userDao.findByUsername("validuser").isEmpty(),
+                "không được lưu tài khoản khi dữ liệu đầu vào không hợp lệ");
     }
 
     @Test
-    void jdbcTransactionRollsBackTokenConsumeAndSessionCloseOnMySql() {
+    void requestResetActivatesTemporaryPasswordAtomicallyOnMySql() {
         long sessionId = sessionDao.createSession(userId, clock.instant());
-        String tokenHash = TokenUtil.sha256Hex("rollback-token-" + UUID.randomUUID());
 
-        transactionManager.inTransaction(connection -> {
-            tokenDao.insertToken(connection, userId, tokenHash, clock.instant(),
-                    clock.instant().plusSeconds(900));
-            return null;
-        });
+        assertTrue(service.requestPasswordReset(email));
+
+        String temporaryPassword = emailSender.lastTemporaryPassword;
+        assertNotNull(temporaryPassword);
+        assertTrue(BCrypt.checkpw(temporaryPassword,
+                userDao.findByUsername(username).orElseThrow().passwordHash()),
+                "mật khẩu tạm trong email phải đăng nhập được sau kích hoạt");
+        assertFalse(BCrypt.checkpw(OLD_PASSWORD, passwordHashFromDb()),
+                "mật khẩu cũ không còn dùng được sau kích hoạt");
+        assertNotNull(sessionDao.findById(sessionId).orElseThrow().logoutAt(),
+                "kích hoạt phải đóng mọi phiên trên MySQL");
+        assertEquals(1, pendingConsumedCountForUser(), "yêu cầu chờ phải bị tiêu thụ khi kích hoạt");
+        assertTrue(service.login(username, temporaryPassword));
+        assertFalse(service.login(username, OLD_PASSWORD));
+    }
+
+    @Test
+    void temporaryPasswordDeliveredThroughGreenMailLogsInOnRealDatabase() throws Exception {
+        int port = freePort();
+        var greenMail = new com.icegreen.greenmail.util.GreenMail(
+                new com.icegreen.greenmail.util.ServerSetup(port, "127.0.0.1", "smtp"));
+        greenMail.start();
+        try {
+            SmtpEmailSender smtpSender = new SmtpEmailSender(new SmtpConfig(
+                    "127.0.0.1", port, null, null, "noreply@chat.hcmus.edu.vn",
+                    SmtpConfig.Security.NONE));
+            AuthServiceImplement smtpService = new AuthServiceImplement(userDao, sessionDao, resetRequestDao,
+                    transactionManager, smtpSender, clock);
+            long sessionId = sessionDao.createSession(userId, clock.instant());
+
+            assertTrue(smtpService.requestPasswordReset(email));
+
+            javax.mail.internet.MimeMessage[] received = greenMail.getReceivedMessages();
+            assertEquals(1, received.length, "GreenMail phải nhận đúng một thư");
+            assertEquals(email,
+                    ((javax.mail.internet.InternetAddress) received[0].getRecipients(
+                            javax.mail.Message.RecipientType.TO)[0]).getAddress());
+            String temporaryPassword = extractTemporaryPassword(extractText(received[0]));
+
+            assertTrue(BCrypt.checkpw(temporaryPassword, passwordHashFromDb()),
+                    "mật khẩu trong thư GreenMail phải là mật khẩu đã lưu hash trong DB");
+            assertTrue(smtpService.login(username, temporaryPassword),
+                    "đăng nhập thật bằng mật khẩu nhận qua GreenMail phải thành công");
+            SessionContext.signOut();
+            assertFalse(smtpService.login(username, OLD_PASSWORD));
+            assertNotNull(sessionDao.findById(sessionId).orElseThrow().logoutAt(),
+                    "kích hoạt qua đường SMTP thật phải đóng phiên cũ");
+        } finally {
+            greenMail.stop();
+        }
+    }
+
+    @Test
+    void jdbcTransactionRollsBackPendingConsumeAndSessionCloseOnMySql() {
+        long sessionId = sessionDao.createSession(userId, clock.instant());
+        String pendingHash = BCrypt.hashpw("pending-" + UUID.randomUUID(), BCrypt.gensalt(4));
+
+        long requestId = transactionManager.inTransaction(connection ->
+                resetRequestDao.insertPending(connection, userId, pendingHash, clock.instant(),
+                        clock.instant().plusSeconds(900)));
 
         assertThrows(DataAccessException.class, () -> transactionManager.inTransaction(connection -> {
-            long tokenId = tokenDao.findForUpdate(connection, tokenHash).orElseThrow().tokenId();
-            if (!tokenDao.consume(connection, tokenId, clock.instant())) {
-                throw new DataAccessException("không consume được token");
+            long pendingId = resetRequestDao.findPendingForUpdate(connection, requestId)
+                    .orElseThrow().requestId();
+            if (!resetRequestDao.consume(connection, pendingId, clock.instant())) {
+                throw new DataAccessException("không consume được yêu cầu chờ");
             }
             sessionDao.closeAllSessions(connection, userId, clock.instant());
             throw new DataAccessException("ép rollback sau khi đã consume và đóng phiên");
         }));
 
-        assertNull(tokenDao.findByTokenHash(tokenHash).orElseThrow().consumedAt(),
-                "rollback phải trả token về chưa tiêu thụ");
+        assertNull(pendingConsumedAt(requestId),
+                "rollback phải trả yêu cầu chờ về chưa tiêu thụ");
         assertNull(sessionDao.findById(sessionId).orElseThrow().logoutAt(),
                 "rollback phải mở lại phiên đã bị đóng");
     }
 
     @Test
-    void resetRollsBackWhenPasswordUpdateFailsOnMySql() {
+    void activationFailureAfterSendKeepsOldPasswordOnMySql() throws Exception {
         long sessionId = sessionDao.createSession(userId, clock.instant());
-        assertTrue(service.requestPasswordReset(email));
         String hashBefore = passwordHashFromDb();
+        emailSender.sendEntered = new CountDownLatch(1);
+        emailSender.sendRelease = new CountDownLatch(1);
 
-        // Xoá mềm user sau khi đã tạo token: UPDATE password sẽ khớp 0 dòng
-        // và service phải rollback thao tác tiêu thụ token.
-        softDeleteUser();
-
-        assertFalse(service.confirmPasswordReset(emailSender.lastToken, NEW_PASSWORD));
-
-        assertNull(tokenDao.findByTokenHash(TokenUtil.sha256Hex(emailSender.lastToken))
-                .orElseThrow().consumedAt(), "token không được bị tiêu thụ khi update thất bại");
-        assertNull(sessionDao.findById(sessionId).orElseThrow().logoutAt());
-        assertEquals(hashBefore, passwordHashFromDb());
-    }
-
-    @Test
-    void twoConcurrentConfirmRequestsWithSameTokenOnlyOneSucceedsOnMySql() throws Exception {
-        assertTrue(service.requestPasswordReset(email));
-        String token = emailSender.lastToken;
-
-        ExecutorService executor = Executors.newFixedThreadPool(2);
-        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
-            Future<Boolean> first = executor.submit(() -> {
-                start.await();
-                return service.confirmPasswordReset(token, NEW_PASSWORD);
-            });
-            Future<Boolean> second = executor.submit(() -> {
-                start.await();
-                return service.confirmPasswordReset(token, "anotherPassword789");
-            });
-            start.countDown();
+            Future<Boolean> request = executor.submit(() -> service.requestPasswordReset(email));
+            assertTrue(emailSender.sendEntered.await(10, TimeUnit.SECONDS),
+                    "yêu cầu chờ phải được tạo trước khi gửi email");
+            long pendingId = latestPendingIdFromDb();
 
-            boolean firstResult = first.get(60, TimeUnit.SECONDS);
-            boolean secondResult = second.get(60, TimeUnit.SECONDS);
+            // Soft-delete the user while sending: the activation UPDATE will
+            // match 0 rows and must roll back, keeping the old password.
+            softDeleteUser();
+            emailSender.sendRelease.countDown();
 
-            assertTrue(firstResult ^ secondResult,
-                    "SELECT ... FOR UPDATE phải bảo đảm chỉ một request tiêu thụ token");
-            assertEquals(1, tokenConsumedCount(token));
+            assertFalse(request.get(60, TimeUnit.SECONDS),
+                    "kích hoạt thất bại sau khi gửi phải báo thất bại, không báo thành công giả");
+            assertTrue(pendingConsumedAt(pendingId) != null,
+                    "mật khẩu tạm đã gửi nhưng kích hoạt lỗi phải bị vô hiệu hoá");
+            assertNull(sessionDao.findById(sessionId).orElseThrow().logoutAt(),
+                    "phiên không được bị đóng khi kích hoạt thất bại");
+            assertEquals(hashBefore, passwordHashFromDb());
         } finally {
+            emailSender.sendRelease.countDown();
             executor.shutdownNow();
         }
     }
@@ -208,7 +247,7 @@ class AuthServiceMySqlIntegrationTest {
                 "yêu cầu thứ 6 trong một giờ phải bị chặn trên MySQL");
 
         int requestCount = transactionManager.inTransaction(connection ->
-                tokenDao.countRequestsSince(connection, userId,
+                resetRequestDao.countRequestsSince(connection, userId,
                         clock.instant().minus(Duration.ofHours(1))));
         assertEquals(5, requestCount);
     }
@@ -323,11 +362,42 @@ class AuthServiceMySqlIntegrationTest {
         }
     }
 
-    private int tokenConsumedCount(String rawToken) {
+    private long latestPendingIdFromDb() {
         try (Connection connection = DatabaseConnection.getConnection();
              PreparedStatement statement = connection.prepareStatement(
-                     "SELECT COUNT(*) FROM password_reset_tokens WHERE token_hash = ? AND consumed_at IS NOT NULL")) {
-            statement.setString(1, TokenUtil.sha256Hex(rawToken));
+                     "SELECT request_id FROM password_reset_requests WHERE user_id = ? "
+                             + "ORDER BY request_id DESC LIMIT 1")) {
+            statement.setInt(1, userId);
+            try (ResultSet rs = statement.executeQuery()) {
+                assertTrue(rs.next());
+                return rs.getLong(1);
+            }
+        } catch (SQLException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private Instant pendingConsumedAt(long requestId) {
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT consumed_at FROM password_reset_requests WHERE request_id = ?")) {
+            statement.setLong(1, requestId);
+            try (ResultSet rs = statement.executeQuery()) {
+                assertTrue(rs.next());
+                java.sql.Timestamp consumedAt = rs.getTimestamp(1);
+                return consumedAt == null ? null : consumedAt.toInstant();
+            }
+        } catch (SQLException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private int pendingConsumedCountForUser() {
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT COUNT(*) FROM password_reset_requests "
+                             + "WHERE user_id = ? AND consumed_at IS NOT NULL")) {
+            statement.setInt(1, userId);
             try (ResultSet rs = statement.executeQuery()) {
                 rs.next();
                 return rs.getInt(1);
@@ -335,6 +405,47 @@ class AuthServiceMySqlIntegrationTest {
         } catch (SQLException e) {
             throw new AssertionError(e);
         }
+    }
+
+    private static int freePort() throws Exception {
+        try (java.net.ServerSocket socket = new java.net.ServerSocket(0)) {
+            return socket.getLocalPort();
+        }
+    }
+
+    private static String extractText(javax.mail.internet.MimeMessage message) throws Exception {
+        // Read raw bytes and re-parse with Jakarta Mail (the sender uses Jakarta,
+        // GreenMail returns javax.mail MimeMessages) to avoid handler conflicts.
+        var rawOut = new java.io.ByteArrayOutputStream();
+        message.writeTo(rawOut);
+        byte[] raw = rawOut.toByteArray();
+        var jakartaMessage = new jakarta.mail.internet.MimeMessage(
+                jakarta.mail.Session.getInstance(new java.util.Properties()),
+                new java.io.ByteArrayInputStream(raw));
+        Object content = jakartaMessage.getContent();
+        if (content instanceof String text) {
+            return text;
+        }
+        if (content instanceof jakarta.mail.Multipart multipart) {
+            StringBuilder body = new StringBuilder();
+            for (int i = 0; i < multipart.getCount(); i++) {
+                Object partContent = multipart.getBodyPart(i).getContent();
+                if (partContent instanceof String text) {
+                    body.append(text);
+                }
+            }
+            return body.toString();
+        }
+        return String.valueOf(content);
+    }
+
+    private static String extractTemporaryPassword(String body) {
+        String marker = "là: ";
+        int start = body.indexOf(marker);
+        assertTrue(start >= 0, "thư phải chứa mật khẩu tạm thời đánh dấu rõ ràng");
+        int valueStart = start + marker.length();
+        int valueEnd = body.indexOf('\n', valueStart);
+        return body.substring(valueStart, valueEnd < 0 ? body.length() : valueEnd).trim();
     }
 
     private static void execute(Connection connection, String sql, int parameter) throws SQLException {
@@ -345,11 +456,23 @@ class AuthServiceMySqlIntegrationTest {
     }
 
     private static final class RecordingEmailSender implements EmailSender {
-        volatile String lastToken;
+        volatile String lastTemporaryPassword;
+        volatile CountDownLatch sendEntered;
+        volatile CountDownLatch sendRelease;
 
         @Override
-        public void sendResetToken(String email, String token) {
-            lastToken = token;
+        public void sendTemporaryPassword(String email, String temporaryPassword) throws Exception {
+            lastTemporaryPassword = temporaryPassword;
+            CountDownLatch entered = sendEntered;
+            if (entered != null) {
+                entered.countDown();
+                try {
+                    sendRelease.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+            }
         }
     }
 

@@ -3,6 +3,7 @@ package edu.hcmus.chat.user.service;
 import edu.hcmus.chat.common.model.GenderType;
 import edu.hcmus.chat.common.model.User;
 import edu.hcmus.chat.user.dao.DataAccessException;
+import edu.hcmus.chat.user.dao.DuplicateKeyException;
 import edu.hcmus.chat.user.dao.TransactionManager;
 import edu.hcmus.chat.user.dao.TransactionWork;
 import edu.hcmus.chat.user.dao.UserDao;
@@ -77,18 +78,18 @@ class UserProfileServiceTest {
         SessionContext.signOut();
 
         assertEquals(ProfileUpdateResult.NOT_AUTHENTICATED,
-                service.updateCurrentProfile(3, "Ten Moi", "Ha Noi", null, GenderType.FEMALE));
+                service.updateCurrentProfile(3, "Ten Moi", "an@example.com", "Ha Noi", null, GenderType.FEMALE));
         assertEquals(0, store.updateCalls);
     }
 
     @Test
     void updateReturnsInvalidInputForBadArguments() {
         assertEquals(ProfileUpdateResult.INVALID_INPUT,
-                service.updateCurrentProfile(3, "   ", "Ha Noi", null, GenderType.FEMALE));
+                service.updateCurrentProfile(3, "   ", "an@example.com", "Ha Noi", null, GenderType.FEMALE));
         assertEquals(ProfileUpdateResult.INVALID_INPUT,
-                service.updateCurrentProfile(-1, "Ten Moi", "Ha Noi", null, GenderType.FEMALE));
+                service.updateCurrentProfile(-1, "Ten Moi", "an@example.com", "Ha Noi", null, GenderType.FEMALE));
         assertEquals(ProfileUpdateResult.INVALID_INPUT,
-                service.updateCurrentProfile(3, "Ten Moi", "Ha Noi", TODAY.plusDays(1), GenderType.FEMALE));
+                service.updateCurrentProfile(3, "Ten Moi", "an@example.com", "Ha Noi", TODAY.plusDays(1), GenderType.FEMALE));
         assertEquals(0, store.updateCalls);
     }
 
@@ -97,7 +98,7 @@ class UserProfileServiceTest {
         store.profiles.clear();
 
         assertEquals(ProfileUpdateResult.NOT_FOUND,
-                service.updateCurrentProfile(3, "Ten Moi", "Ha Noi", null, GenderType.FEMALE));
+                service.updateCurrentProfile(3, "Ten Moi", "an@example.com", "Ha Noi", null, GenderType.FEMALE));
         assertEquals(0, store.updateCalls);
         assertEquals(1, transactionManager.commits);
         assertEquals(0, transactionManager.rollbacks);
@@ -106,10 +107,10 @@ class UserProfileServiceTest {
     @Test
     void updateReturnsStaleDataWithoutWritingWhenVersionDiffers() {
         assertEquals(ProfileUpdateResult.STALE_DATA,
-                service.updateCurrentProfile(2, "Ten Moi", "Ha Noi", null, GenderType.FEMALE));
+                service.updateCurrentProfile(2, "Ten Moi", "an@example.com", "Ha Noi", null, GenderType.FEMALE));
         assertEquals(0, store.updateCalls);
         assertEquals(3, store.profiles.get(USER_ID).version());
-        // Transaction kết thúc bằng commit (read-only) để nhả khoá dòng.
+        // The transaction ends with a commit (read-only) to release the row lock.
         assertEquals(1, transactionManager.commits);
         assertEquals(0, transactionManager.rollbacks);
     }
@@ -117,7 +118,7 @@ class UserProfileServiceTest {
     @Test
     void updatePersistsAndIncrementsVersion() {
         ProfileUpdateResult result = service.updateCurrentProfile(
-                3, "  Tran Thi B  ", "  Da Nang  ", LocalDate.of(1999, 5, 5), GenderType.FEMALE);
+                3, "  Tran Thi B  ", "an@example.com", "  Da Nang  ", LocalDate.of(1999, 5, 5), GenderType.FEMALE);
 
         assertEquals(ProfileUpdateResult.SUCCESS, result);
         assertEquals(1, store.updateCalls);
@@ -132,9 +133,45 @@ class UserProfileServiceTest {
     }
 
     @Test
+    void updateEmailSucceedsAndBumpsVersion() {
+        ProfileUpdateResult result = service.updateCurrentProfile(
+                3, "Nguyen Van An", "new.an@example.com", "TP. HCM",
+                LocalDate.of(2000, 1, 1), GenderType.MALE);
+
+        assertEquals(ProfileUpdateResult.SUCCESS, result);
+        assertEquals(1, store.updateCalls);
+        UserProfile saved = store.profiles.get(USER_ID);
+        assertEquals("new.an@example.com", saved.email());
+        assertEquals(4, saved.version());
+    }
+
+    @Test
+    void updateReturnsEmailExistsWhenDuplicate() {
+        store.profiles.put(99, new UserProfile(99, "other", "Other User", "taken@example.com",
+                "", null, GenderType.OTHER, 0));
+
+        ProfileUpdateResult result = service.updateCurrentProfile(
+                3, "Nguyen Van An", "taken@example.com", "TP. HCM",
+                LocalDate.of(2000, 1, 1), GenderType.MALE);
+
+        assertEquals(ProfileUpdateResult.EMAIL_EXISTS, result);
+        assertEquals("an@example.com", store.profiles.get(USER_ID).email(),
+                "email cũ giữ nguyên khi trùng email bị từ chối");
+        assertEquals(3, store.profiles.get(USER_ID).version());
+    }
+
+    @Test
+    void updateReturnsInvalidInputForBadEmail() {
+        assertEquals(ProfileUpdateResult.INVALID_INPUT, service.updateCurrentProfile(
+                3, "Nguyen Van An", "not-an-email", "TP. HCM",
+                LocalDate.of(2000, 1, 1), GenderType.MALE));
+        assertEquals(0, store.updateCalls);
+    }
+
+    @Test
     void updateWithIdenticalDataIsNoOpAndKeepsVersion() {
         ProfileUpdateResult result = service.updateCurrentProfile(
-                3, "Nguyen Van An", "TP. HCM", LocalDate.of(2000, 1, 1), GenderType.MALE);
+                3, "Nguyen Van An", "an@example.com", "TP. HCM", LocalDate.of(2000, 1, 1), GenderType.MALE);
 
         assertEquals(ProfileUpdateResult.SUCCESS, result);
         assertEquals(0, store.updateCalls);
@@ -148,7 +185,7 @@ class UserProfileServiceTest {
         store.updateRows = 0;
 
         assertEquals(ProfileUpdateResult.DB_ERROR,
-                service.updateCurrentProfile(3, "Ten Moi", "Ha Noi", null, GenderType.FEMALE));
+                service.updateCurrentProfile(3, "Ten Moi", "an@example.com", "Ha Noi", null, GenderType.FEMALE));
         assertEquals(1, store.updateCalls);
         assertEquals(3, store.profiles.get(USER_ID).version());
     }
@@ -158,7 +195,7 @@ class UserProfileServiceTest {
         store.failUpdate = true;
 
         assertEquals(ProfileUpdateResult.DB_ERROR,
-                service.updateCurrentProfile(3, "Ten Moi", "Ha Noi", null, GenderType.FEMALE));
+                service.updateCurrentProfile(3, "Ten Moi", "an@example.com", "Ha Noi", null, GenderType.FEMALE));
         assertEquals(1, transactionManager.rollbacks);
         assertEquals(0, transactionManager.commits);
     }
@@ -168,7 +205,7 @@ class UserProfileServiceTest {
         transactionManager.failCommit = true;
 
         assertEquals(ProfileUpdateResult.DB_ERROR,
-                service.updateCurrentProfile(3, "Ten Moi", "Ha Noi", null, GenderType.FEMALE));
+                service.updateCurrentProfile(3, "Ten Moi", "an@example.com", "Ha Noi", null, GenderType.FEMALE));
         assertEquals(0, transactionManager.commits);
         assertEquals(1, transactionManager.rollbacks);
     }
@@ -204,7 +241,7 @@ class UserProfileServiceTest {
         }
 
         @Override
-        public int updateProfile(Connection connection, int userId, String fullName, String address,
+        public int updateProfile(Connection connection, int userId, String fullName, String email, String address,
                                  LocalDate dateOfBirth, GenderType gender, int expectedVersion) {
             store.updateCalls++;
             if (store.failUpdate) {
@@ -214,9 +251,15 @@ class UserProfileServiceTest {
             if (current == null || current.version() != expectedVersion) {
                 return 0;
             }
+            for (UserProfile other : store.profiles.values()) {
+                if (other.userId() != userId && other.email() != null
+                        && other.email().equalsIgnoreCase(email)) {
+                    throw new DuplicateKeyException("duplicate email");
+                }
+            }
             if (store.updateRows == 1) {
                 store.profiles.put(userId, new UserProfile(userId, current.username(), fullName,
-                        current.email(), address, dateOfBirth, gender, expectedVersion + 1));
+                        email, address, dateOfBirth, gender, expectedVersion + 1));
             }
             return store.updateRows;
         }
@@ -254,6 +297,16 @@ class UserProfileServiceTest {
 
         @Override
         public int updatePasswordByUserId(int userId, String passwordHash, boolean mustChangePassword) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int updateUserKeys(int userId, String publicKey, String encryptedPrivateKey) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int updateEncryptedPrivateKey(Connection connection, int userId, String encryptedPrivateKey) {
             throw new UnsupportedOperationException();
         }
     }

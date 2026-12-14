@@ -8,9 +8,9 @@ import javax.swing.border.EmptyBorder;
 import java.awt.*;
 
 /**
- * Bộ vẽ từng dòng trong danh sách cuộc trò chuyện bên trái.
- * Phân biệt rõ ràng giữa trạng thái Đã đọc (Seen - chữ mờ) và Chưa đọc (Unseen - chữ đậm + badge).
- * 100% Java Swing thuần túy.
+ * Renders each row of the left-hand conversation list.
+ * Clearly distinguishes Read (Seen - muted text) from Unread (Unseen - bold text + badge).
+ * 100% plain Java Swing.
  */
 public class ConversationListCellRenderer extends JPanel implements ListCellRenderer<DummyContact> {
 
@@ -26,7 +26,7 @@ public class ConversationListCellRenderer extends JPanel implements ListCellRend
         setBorder(new EmptyBorder(8, 8, 8, 8));
         setOpaque(true);
 
-        // 1. Avatar tròn bên trái (40x40)
+        // 1. Round avatar on the left (40x40)
         avatarLabel.setFont(new Font("Segoe UI", Font.BOLD, 16));
         avatarLabel.setForeground(Color.WHITE);
         avatarLabel.setOpaque(true);
@@ -38,7 +38,7 @@ public class ConversationListCellRenderer extends JPanel implements ListCellRend
         avatarWrapper.add(avatarLabel, BorderLayout.CENTER);
         add(avatarWrapper, BorderLayout.WEST);
 
-        // 2. Khu vực giữa: Tên (trên) & Tin nhắn xem trước (dưới)
+        // 2. Middle section: name (top) & preview message (bottom)
         JPanel centerPanel = new JPanel();
         centerPanel.setLayout(new BoxLayout(centerPanel, BoxLayout.Y_AXIS));
         centerPanel.setOpaque(false);
@@ -51,7 +51,7 @@ public class ConversationListCellRenderer extends JPanel implements ListCellRend
         centerPanel.add(messageLabel);
         add(centerPanel, BorderLayout.CENTER);
 
-        // 3. Khu vực bên phải: Thời gian & Huy hiệu chưa đọc
+        // 3. Right section: time & unread badge
         JPanel rightPanel = new JPanel();
         rightPanel.setLayout(new BoxLayout(rightPanel, BoxLayout.Y_AXIS));
         rightPanel.setOpaque(false);
@@ -94,15 +94,15 @@ public class ConversationListCellRenderer extends JPanel implements ListCellRend
             return this;
         }
 
-        // Tạo ký tự viết tắt Avatar
+        // Build avatar initials
         String initial = contact.name().isEmpty() ? "?" : contact.name().substring(0, 1).toUpperCase();
         avatarLabel.setText(initial);
         avatarLabel.setBackground(contact.isGroup() ? new Color(103, 58, 183) : Theme.PRIMARY_COLOR);
 
-        // Gán thời gian
+        // Assign the time
         timeLabel.setText(contact.lastTime());
 
-        // Đèn báo Online / Offline
+        // Online / offline indicator dot
         if (contact.isOnline()) {
             statusDotLabel.setForeground(Theme.SUCCESS_COLOR);
             statusDotLabel.setToolTipText("Trực tuyến");
@@ -112,10 +112,10 @@ public class ConversationListCellRenderer extends JPanel implements ListCellRend
         }
 
         // =====================================================================
-        // 👉 CƠ CHẾ XỬ LÝ: CHƯA ĐỌC (UNSEEN) vs ĐÃ ĐỌC (SEEN)
+        // 👉 RULES: UNREAD (UNSEEN) vs READ (SEEN)
         // =====================================================================
         if (contact.unreadCount() > 0) {
-            // UNSEEN: Tên và tin nhắn xem trước TÔ ĐẬM (BOLD), hiện số tin chưa đọc
+            // UNSEEN: name and preview in BOLD, unread count shown
             nameLabel.setFont(new Font("Segoe UI", Font.BOLD, 13));
             nameLabel.setText(contact.name());
             nameLabel.setForeground(Theme.TEXT_DARK);
@@ -127,7 +127,7 @@ public class ConversationListCellRenderer extends JPanel implements ListCellRend
             unreadBadge.setText(String.valueOf(contact.unreadCount()));
             unreadBadge.setVisible(true);
         } else {
-            // SEEN: Chữ thường (PLAIN), tin nhắn màu xám mờ (MUTED)
+            // SEEN: plain text, preview in muted grey
             nameLabel.setFont(new Font("Segoe UI", Font.PLAIN, 13));
             nameLabel.setText(contact.name());
             nameLabel.setForeground(Theme.TEXT_DARK);
@@ -139,7 +139,7 @@ public class ConversationListCellRenderer extends JPanel implements ListCellRend
             unreadBadge.setVisible(false);
         }
 
-        // Hiệu ứng khi click chọn dòng
+        // Row-selection highlight effect
         if (isSelected) {
             setBackground(new Color(230, 240, 255));
         } else {

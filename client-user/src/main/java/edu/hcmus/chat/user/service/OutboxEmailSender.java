@@ -11,10 +11,11 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Ghi token vào outbox cục bộ thay vì gửi email thật.
+ * Writes the temporary password to a local outbox instead of sending a real email.
  *
- * <p>Không in token ra log. Thư mục outbox nằm dưới thư mục người dùng và
- * được đặt quyền chỉ chủ sở hữu đọc/ghi khi hệ thống tệp hỗ trợ POSIX.</p>
+ * <p>Development-only, used when SMTP is not configured. Never prints
+ * the password to logs. The outbox lives under the user home directory, with
+ * owner-only read/write permissions where the filesystem supports POSIX.</p>
  */
 public class OutboxEmailSender implements EmailSender {
 
@@ -35,14 +36,14 @@ public class OutboxEmailSender implements EmailSender {
     }
 
     @Override
-    public void sendResetToken(String email, String token) throws IOException {
+    public void sendTemporaryPassword(String email, String temporaryPassword) throws IOException {
         Files.createDirectories(outboxDirectory);
         restrictDirectoryPermissions(outboxDirectory);
 
         Path file = outboxDirectory.resolve(
                 "reset-" + System.currentTimeMillis() + "-" + UUID.randomUUID() + ".txt");
         String content = "To: " + email + System.lineSeparator()
-                + "Token: " + token + System.lineSeparator();
+                + "Mật khẩu tạm thời: " + temporaryPassword + System.lineSeparator();
         try {
             Files.writeString(file, content, StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
@@ -57,7 +58,7 @@ public class OutboxEmailSender implements EmailSender {
         try {
             Files.setPosixFilePermissions(directory, OWNER_ONLY);
         } catch (IOException | UnsupportedOperationException ignored) {
-            // Windows không hỗ trợ POSIX; vẫn giữ outbox ngoài thư mục dự án
+            // Windows has no POSIX support; the outbox simply stays outside the project folder
         }
     }
 

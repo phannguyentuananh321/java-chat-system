@@ -2,8 +2,12 @@ package edu.hcmus.chat.user;
 
 import edu.hcmus.chat.common.ui.Theme;
 import edu.hcmus.chat.user.auth.AuthFrame;
+import edu.hcmus.chat.user.dao.ChatDaoImplement;
+import edu.hcmus.chat.user.security.UserKeyHolder;
+import edu.hcmus.chat.user.socket.ChatSocketServer;
 import edu.hcmus.chat.user.service.AuthService;
 import edu.hcmus.chat.user.service.LogoutResult;
+import edu.hcmus.chat.user.service.SocketChatService;
 import edu.hcmus.chat.user.service.UserServiceFactory;
 import edu.hcmus.chat.user.session.SessionContext;
 import edu.hcmus.chat.user.session.SessionMonitor;
@@ -21,23 +25,69 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Điểm khởi chạy chính (Main Entrypoint) của phân hệ Người dùng (client-user).
- * Quy trình: Khởi động AuthFrame -> Đăng nhập thành công -> Mở khung giao diện chat chính.
+ * Main entry point of the user subsystem (client-user).
+ * Flow: start AuthFrame -> successful login -> open the main chat window.
  *
- * <p>Khi phiên hết hạn hoặc không xác minh được quá lâu, SessionMonitor báo
- * về đây để đóng cửa sổ chính và mở lại màn hình đăng nhập.</p>
+ * <p>When the session expires or stays unverifiable for too long, the SessionMonitor reports
+ * back here to close the main window and reopen the login screen.</p>
  *
- * Người phụ trách: Thành viên B (Người dùng).
+ * Owner: Member B (User subsystem).
  */
 public class UserMain {
 
     private static final Logger LOGGER = Logger.getLogger(UserMain.class.getName());
 
+    /** Mirrors SocketChatService's default realtime port (env CHAT_SERVER_PORT overrides). */
+    static final int DEFAULT_SERVER_PORT = 19090;
+
     public static void main(String[] args) {
+        startEmbeddedChatServerIfEnabled();
         SwingUtilities.invokeLater(() -> {
             Theme.install();
             showAuthFrame();
         });
+    }
+
+    static boolean isEmbeddedServerEnabled(String envValue) {
+        return !"false".equalsIgnoreCase(envValue == null ? "" : envValue.trim());
+    }
+
+    static int resolveServerPort(String rawEnvValue) {
+        if (rawEnvValue == null || rawEnvValue.isBlank()) {
+            return DEFAULT_SERVER_PORT;
+        }
+        try {
+            int port = Integer.parseInt(rawEnvValue.trim());
+            return port >= 1 && port <= 65535 ? port : DEFAULT_SERVER_PORT;
+        } catch (NumberFormatException e) {
+            return DEFAULT_SERVER_PORT;
+        }
+    }
+
+    /**
+     * Opens the realtime socket server inside this client process when its
+     * port is free, so launching two client windows on one machine yields
+     * instant push without a separate server terminal. If the port is already
+     * owned (standalone ChatServerMain, or another client that started the
+     * embedded server), this client simply connects to that server. Disable
+     * with CHAT_EMBEDDED_SERVER=false. Failure here is never fatal: clients
+     * fall back to direct JDBC without realtime push.
+     */
+    private static void startEmbeddedChatServerIfEnabled() {
+        if (!isEmbeddedServerEnabled(System.getenv("CHAT_EMBEDDED_SERVER"))) {
+            return;
+        }
+        int port = resolveServerPort(System.getenv("CHAT_SERVER_PORT"));
+        try {
+            ChatSocketServer server = new ChatSocketServer(new ChatDaoImplement(), port);
+            server.start();
+            Runtime.getRuntime().addShutdownHook(new Thread(server::close, "embedded-chat-server"));
+            LOGGER.info("Realtime chat server (nhúng) đang lắng nghe tại cổng " + server.port()
+                    + "; tắt bằng CHAT_EMBEDDED_SERVER=false");
+        } catch (Exception e) {
+            LOGGER.info("Không mở server nhúng tại cổng " + port + " (" + e.getMessage()
+                    + "); sẽ kết nối tới server sẵn có nếu đang chạy, ngược lại dùng JDBC trực tiếp.");
+        }
     }
 
     private static void showAuthFrame() {
@@ -65,17 +115,17 @@ public class UserMain {
                 beginLogout(mainFrame, authService, sessionMonitor, logoutStarted, true);
             }
         });
-        mainFrame.setJMenuBar(createMenuBar(mainFrame, authService, sessionMonitor, logoutStarted));
-
-        // Sử dụng CardLayout để quản lý các màn hình chức năng của phân hệ
+        // Use CardLayout to manage the subsystem's feature screens
         CardLayout cardLayout = new CardLayout();
         JPanel rootPanel = new JPanel(cardLayout);
 
         ChatMainPanel chatMainPanel = new ChatMainPanel();
+        chatMainPanel.setOnLogoutRequested(() ->
+                beginLogout(mainFrame, authService, sessionMonitor, logoutStarted, false));
         rootPanel.add(chatMainPanel, "CARD_CHAT_MAIN");
 
-        // sau này thay bằng khung chính của đồ án
-        // (bao gồm Header người dùng, danh sách bạn bè/phòng chat, chuyển đổi giữa khung chat và cài đặt)
+        // will later be replaced by the project's main frame
+        // (including the user header, friend/chat-room lists, switching between chat frame and settings)
         cardLayout.show(rootPanel, "CARD_CHAT_MAIN");
 
         mainFrame.setContentPane(rootPanel);
@@ -83,51 +133,11 @@ public class UserMain {
         mainFrame.setVisible(true);
     }
 
-    private static JMenuBar createMenuBar(JFrame owner,
-                                          AuthService authService,
-                                          SessionMonitor sessionMonitor,
-                                          AtomicBoolean logoutStarted) {
-        JMenuBar menuBar = new JMenuBar();
-        JMenu accountMenu = new JMenu("Tài khoản");
-
-        JMenuItem profileItem = new JMenuItem("Hồ sơ cá nhân");
-        profileItem.addActionListener(e -> {
-            if (requireVerifiedSession(owner)) {
-                new ProfileDialog(owner).setVisible(true);
-            }
-        });
-        accountMenu.add(profileItem);
-
-        JMenuItem changePasswordItem = new JMenuItem("Đổi mật khẩu");
-        changePasswordItem.addActionListener(e -> {
-            if (requireVerifiedSession(owner)) {
-                new ChangePasswordDialog(owner, authService).setVisible(true);
-            }
-        });
-        accountMenu.add(changePasswordItem);
-
-        accountMenu.addSeparator();
-
-        JMenuItem logoutItem = new JMenuItem("Đăng xuất");
-        logoutItem.addActionListener(e ->
-                beginLogout(owner, authService, sessionMonitor, logoutStarted, false));
-        accountMenu.add(logoutItem);
-
-        menuBar.add(accountMenu);
-        return menuBar;
-    }
-
-    private static boolean requireVerifiedSession(JFrame owner) {
-        if (SessionContext.isOperational()) {
-            return true;
-        }
-        JOptionPane.showMessageDialog(owner,
-                "Phiên đăng nhập đang chờ xác minh. Vui lòng thử lại sau.",
-                "Phiên đăng nhập", JOptionPane.WARNING_MESSAGE);
-        return false;
-    }
-
     private static void handleSessionEnded(JFrame mainFrame, SessionMonitor.EndReason reason) {
+        if (UserServiceFactory.getChatService() instanceof SocketChatService socketChatService) {
+            socketChatService.clearConnectionPassword();
+        }
+        UserKeyHolder.clearAll();
         mainFrame.dispose();
         String message = reason == SessionMonitor.EndReason.UNVERIFIABLE
                 ? "Không xác minh được phiên đăng nhập trong thời gian cho phép.\n"
@@ -139,9 +149,9 @@ public class UserMain {
     }
 
     /**
-     * Chạy logout ở luồng nền; chỉ đóng cửa sổ/thoát sau khi tác vụ hoàn tất.
-     * {@code logoutStarted} bảo đảm đóng cửa sổ và menu Đăng xuất không chạy
-     * hai lần.
+     * Runs logout on a background thread; closes the window/exits only after the task completes.
+     * {@code logoutStarted} ensures window closing and the Logout menu do not run
+     * twice.
      */
     private static void beginLogout(JFrame mainFrame,
                                     AuthService authService,
@@ -153,6 +163,9 @@ public class UserMain {
         }
 
         sessionMonitor.stop();
+        if (UserServiceFactory.getChatService() instanceof SocketChatService socketChatService) {
+            socketChatService.clearConnectionPassword();
+        }
         setMenuEnabled(mainFrame.getJMenuBar(), false);
         mainFrame.setTitle("Hệ thống Chat HCMUS - Đang đăng xuất...");
         long logoutSessionId = SessionContext.currentSessionId();
@@ -169,7 +182,7 @@ public class UserMain {
     private static void finishLogout(JFrame mainFrame, LogoutResult result, boolean exitAfter) {
         if (result == LogoutResult.LOCAL_SESSION_CLEARED_DB_ERROR) {
             if (exitAfter) {
-                // Đang đóng ứng dụng: không mở dialog chặn đường thoát.
+                // The app is closing: do not open a dialog that would block exit.
                 LOGGER.warning("Không đóng được phiên trên CSDL khi thoát; "
                         + "phiên cục bộ đã bị xoá.");
             } else {

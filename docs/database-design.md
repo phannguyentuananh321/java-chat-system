@@ -105,7 +105,7 @@ Mỗi lần người dùng mở ứng dụng và đăng nhập thành công sẽ
 | :--- | :--- | :---: | :---: | :--- |
 | `conversation_id` | `INT` | **PK, FK**| REFERENCES `conversations` | Mã cuộc trò chuyện |
 | `user_id` | `INT` | **PK, FK**| REFERENCES `users` | Mã người dùng tham gia |
-| `member_role` | `ENUM` | | 'MEMBER', 'ADMIN' | Quyền trong nhóm (Admin nhóm mới được đổi tên, thêm/xóa thành viên) |
+| `member_role` | `ENUM` | | 'MEMBER', 'ADMIN' | Quyền trong nhóm (mọi thành viên được đổi tên/thêm thành viên; chỉ ADMIN được xoá thành viên và gán/hạ quyền admin, theo đề bài mục 12) |
 | `joined_at` | `TIMESTAMP` | | DEFAULT CURRENT_TIMESTAMP | Thời điểm tham gia nhóm |
 | `left_at` | `TIMESTAMP` | | NULL | Thời điểm rời hoặc bị xóa khỏi nhóm (Soft delete thành viên) |
 | `history_cleared_at`| `TIMESTAMP` | | NULL | Mốc thời điểm người dùng bấm "Xóa toàn bộ lịch sử chat" |

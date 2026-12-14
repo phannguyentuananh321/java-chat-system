@@ -24,15 +24,15 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Integration test UserDao / token DAO với MySQL thật.
+ * UserDao / reset-request DAO integration test against a real MySQL/MariaDB.
  *
- * <p>Chỉ chạy khi biến môi trường {@code CHAT_IT_DB=true} và schema
- * {@code script/schema.sql} đã được nạp vào {@code chat_system}.</p>
+ * <p>Runs only when {@code CHAT_IT_DB=true} and the schema from
+ * {@code script/schema.sql} has been loaded into {@code chat_system}.</p>
  */
 class UserDaoIntegrationTest {
 
     private final UserDao userDao = new UserDaoImplement();
-    private final PasswordResetTokenDao tokenDao = new PasswordResetTokenDaoImplement();
+    private final PasswordResetRequestDao resetRequestDao = new PasswordResetRequestDaoImplement();
     private final TransactionManager transactionManager = new JdbcTransactionManager();
 
     private String username;
@@ -61,7 +61,7 @@ class UserDaoIntegrationTest {
         }
         try (Connection connection = DatabaseConnection.getConnection()) {
             try (PreparedStatement statement = connection.prepareStatement(
-                    "DELETE FROM password_reset_tokens WHERE user_id = ?")) {
+                    "DELETE FROM password_reset_requests WHERE user_id = ?")) {
                 statement.setInt(1, userId);
                 statement.executeUpdate();
             }
@@ -118,7 +118,7 @@ class UserDaoIntegrationTest {
             assertEquals(username, profile.username());
             assertEquals(email, profile.email());
 
-            int rows = userDao.updateProfile(connection, userId, "Updated Name",
+            int rows = userDao.updateProfile(connection, userId, "Updated Name", email,
                     "Ha Noi", LocalDate.of(1999, 2, 3), GenderType.FEMALE, 0);
             assertEquals(1, rows);
             return null;
@@ -136,9 +136,9 @@ class UserDaoIntegrationTest {
     @Test
     void staleProfileUpdateReturnsZeroAndDoesNotOverwrite() {
         transactionManager.inTransaction(connection -> {
-            assertEquals(1, userDao.updateProfile(connection, userId, "First Writer",
+            assertEquals(1, userDao.updateProfile(connection, userId, "First Writer", email,
                     "Ha Noi", null, GenderType.FEMALE, 0));
-            assertEquals(0, userDao.updateProfile(connection, userId, "Second Writer",
+            assertEquals(0, userDao.updateProfile(connection, userId, "Second Writer", email,
                     "Da Nang", null, GenderType.MALE, 0));
             return null;
         });
@@ -151,13 +151,13 @@ class UserDaoIntegrationTest {
 
     @Test
     void updateReturnsOneEvenWhenOnlyVersionChanges() {
-        // Chứng minh ở tầng SQL: dù các trường hồ sơ giống hệt, version vẫn
-        // tăng nên executeUpdate trả 1. Vì thế rows == 0 không bao giờ có
-        // nghĩa "dữ liệu không đổi".
+        // Proven at the SQL layer: even with identical profile fields, version still
+        // increments so executeUpdate returns 1. Hence rows == 0 never means
+        // "data unchanged".
         transactionManager.inTransaction(connection -> {
-            assertEquals(1, userDao.updateProfile(connection, userId, "Integration Test",
+            assertEquals(1, userDao.updateProfile(connection, userId, "Integration Test", email,
                     "", LocalDate.of(2000, 1, 1), GenderType.OTHER, 0));
-            assertEquals(1, userDao.updateProfile(connection, userId, "Integration Test",
+            assertEquals(1, userDao.updateProfile(connection, userId, "Integration Test", email,
                     "", LocalDate.of(2000, 1, 1), GenderType.OTHER, 1));
             return null;
         });
@@ -176,30 +176,30 @@ class UserDaoIntegrationTest {
 
         assertTrue(userDao.findProfileById(userId).isEmpty());
         try (Connection connection = DatabaseConnection.getConnection()) {
-            assertEquals(0, userDao.updateProfile(connection, userId, "Ghost",
+            assertEquals(0, userDao.updateProfile(connection, userId, "Ghost", email,
                     "", null, GenderType.OTHER, 0));
         }
     }
 
     @Test
-    void resetTokenCanOnlyBeConsumedOnce() {
+    void pendingResetRequestCanOnlyBeConsumedOnce() {
         Instant now = Instant.now();
-        String hash = UUID.randomUUID().toString().replace("-", "")
+        String pendingHash = UUID.randomUUID().toString().replace("-", "")
                 + UUID.randomUUID().toString().replace("-", "");
 
-        transactionManager.inTransaction(connection -> {
-            tokenDao.insertToken(connection, userId, hash, now, now.plusSeconds(900));
-            return null;
-        });
+        long requestId = transactionManager.inTransaction(connection ->
+                resetRequestDao.insertPending(connection, userId, pendingHash, now, now.plusSeconds(900)));
 
         int requestCount = transactionManager.inTransaction(connection ->
-                tokenDao.countRequestsSince(connection, userId, now.minusSeconds(60)));
+                resetRequestDao.countRequestsSince(connection, userId, now.minusSeconds(60)));
         assertEquals(1, requestCount);
 
         boolean firstConsume = transactionManager.inTransaction(connection ->
-                tokenDao.consume(connection, tokenDao.findForUpdate(connection, hash).orElseThrow().tokenId(), now));
+                resetRequestDao.consume(connection,
+                        resetRequestDao.findPendingForUpdate(connection, requestId).orElseThrow().requestId(), now));
         boolean secondConsume = transactionManager.inTransaction(connection ->
-                tokenDao.consume(connection, tokenDao.findForUpdate(connection, hash).orElseThrow().tokenId(), now));
+                resetRequestDao.consume(connection,
+                        resetRequestDao.findPendingForUpdate(connection, requestId).orElseThrow().requestId(), now));
         assertTrue(firstConsume);
         assertFalse(secondConsume);
     }

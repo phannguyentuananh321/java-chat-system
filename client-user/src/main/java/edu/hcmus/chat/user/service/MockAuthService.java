@@ -6,13 +6,13 @@ import edu.hcmus.chat.user.session.SessionValidationResult;
 import java.time.LocalDate;
 
 /**
- * Hiện thực AuthService dùng dữ liệu mẫu cho Phiên bản 1.
+ * Sample-data AuthService implementation for Version 1.
  */
 public class MockAuthService implements AuthService {
 
     @Override
     public boolean login(String username, String password) {
-        // Cho phép đăng nhập thử nghiệm thành công
+        // Always allow a trial login to succeed
         return username != null && !username.trim().isEmpty() && password != null && !password.isEmpty();
     }
 
@@ -24,11 +24,6 @@ public class MockAuthService implements AuthService {
     @Override
     public boolean requestPasswordReset(String email) {
         return email != null && email.contains("@");
-    }
-
-    @Override
-    public boolean confirmPasswordReset(String token, String newPassword) {
-        return token != null && !token.isBlank() && newPassword != null && !newPassword.isEmpty();
     }
 
     @Override

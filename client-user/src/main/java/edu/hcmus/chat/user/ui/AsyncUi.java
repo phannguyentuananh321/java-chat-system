@@ -9,19 +9,19 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Cầu nối nhỏ giữa công việc nền và giao diện Swing.
+ * Small bridge between background work and the Swing UI.
  *
- * <p>Quy ước:</p>
+ * <p>Contract:</p>
  * <ul>
- *   <li>Phải gọi từ EDT; gọi từ luồng khác sẽ ném {@link IllegalStateException}.</li>
- *   <li>{@code backgroundWork} chạy ở luồng nền nên tuyệt đối không đọc/ghi
- *       component Swing trong đó.</li>
- *   <li>{@code onSuccess}/{@code onFailure} chạy trong {@code done()}, tức là
- *       trên EDT, nên được phép cập nhật UI.</li>
+ *   <li>Must be called from the EDT; other threads get an {@link IllegalStateException}.</li>
+ *   <li>{@code backgroundWork} runs on a background thread: never read/write
+ *       Swing components there.</li>
+ *   <li>{@code onSuccess}/{@code onFailure} run inside {@code done()}, i.e.
+ *       on the EDT, so they may update the UI.</li>
  * </ul>
  *
- * <p>Mọi exception từ luồng nền đều được bóc tới nguyên nhân gốc trước khi
- * chuyển cho {@code onFailure}.</p>
+ * <p>Every background exception is unwrapped to its root cause before
+ * being passed to {@code onFailure}.</p>
  */
 public final class AsyncUi {
 
@@ -70,9 +70,9 @@ public final class AsyncUi {
     }
 
     /**
-     * Bóc {@link ExecutionException} nhiều lớp để UI nhận đúng exception
-     * nghiệp vụ (ví dụ {@code DataAccessException}) thay vì wrapper của
-     * {@link SwingWorker#get()}.
+     * Unwraps nested {@link ExecutionException}s so the UI receives the real
+     * business exception (e.g. {@code DataAccessException}) instead of the
+     * {@link SwingWorker#get()} wrapper.
      */
     static Throwable rootCause(Throwable throwable) {
         Throwable cause = throwable;

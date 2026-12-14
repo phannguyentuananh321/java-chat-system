@@ -20,20 +20,20 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Nhịp heartbeat giữ phiên đăng nhập và phát hiện phiên hết hạn.
+ * Heartbeat cadence that keeps the login session alive and detects expiry.
  *
- * <p>Quy tắc:</p>
+ * <p>Rules:</p>
  * <ul>
- *   <li>Chạy trên EDT bằng {@link Timer}; mỗi tick chỉ có tối đa một lần
- *       xác minh đang chạy ({@link #inFlight}).</li>
- *   <li>Có hoạt động trong cửa sổ ứng dụng kể từ tick trước → {@code touchSession()};
- *       không có hoạt động → chỉ {@code validateSession()} để idle timeout vẫn
- *       hoạt động đúng.</li>
- *   <li>{@code VALID} mở lại quyền thao tác; {@code EXPIRED} kết thúc phiên;
- *       {@code UNVERIFIABLE} đánh dấu phiên tạm không khả dụng, và sau
- *       {@code unverifiableGrace} thì đăng xuất cục bộ + thu hồi phiên
+ *   <li>Runs on the EDT via a Swing {@link Timer}; at most one verification
+ *       is in flight per tick ({@link #inFlight}).</li>
+ *   <li>Activity in app windows since the last tick → {@code touchSession()};
+ *       no activity → {@code validateSession()} only, so idle timeout still
+ * fires correctly.</li>
+ *   <li>{@code VALID} re-enables operations; {@code EXPIRED} ends the session;
+ *       {@code UNVERIFIABLE} marks the session temporarily unavailable, and after
+ *       {@code unverifiableGrace} signs out locally and revokes the session
  *       best-effort.</li>
- *   <li>Chỉ sự kiện AWT thuộc các cửa sổ đã đăng ký mới được tính là hoạt động.</li>
+ *   <li>Only AWT events from registered windows count as activity.</li>
  * </ul>
  */
 public final class SessionMonitor {
@@ -53,7 +53,7 @@ public final class SessionMonitor {
     }
 
     public interface Listener {
-        /** Chạy trên EDT sau khi phiên đã bị xoá khỏi {@link SessionContext}. */
+        /** Runs on the EDT after the session was cleared from {@link SessionContext}. */
         void onSessionEnded(EndReason reason);
     }
 
@@ -97,8 +97,8 @@ public final class SessionMonitor {
     }
 
     /**
-     * Đăng ký cửa sổ gốc của ứng dụng. Hoạt động trên dialog thuộc cửa sổ này
-     * cũng được tính (qua chuỗi owner).
+     * Registers the application's root window. Activity on dialogs owned by it
+     * counts too (via the owner chain).
      */
     public void registerWindow(Window window) {
         if (window != null) {
@@ -106,7 +106,7 @@ public final class SessionMonitor {
         }
     }
 
-    /** Phải gọi trên EDT. */
+    /** Must be called on the EDT. */
     public void start() {
         if (!SwingUtilities.isEventDispatchThread()) {
             throw new IllegalStateException("SessionMonitor.start phải được gọi từ EDT");
@@ -135,8 +135,8 @@ public final class SessionMonitor {
     }
 
     /**
-     * Một nhịp heartbeat. Package-private để test gọi trực tiếp mà không cần
-     * chờ timer thật.
+     * One heartbeat tick. Package-private so tests can call it directly without
+     * waiting for a real timer.
      */
     void tick() {
         if (stopped || inFlight) {
@@ -156,8 +156,8 @@ public final class SessionMonitor {
 
         AsyncUi.runAsync(
                 () -> {
-                    // Kiểm tra lại ngay trước khi chạm service: nếu phiên đã
-                    // đổi trong lúc worker chờ lịch, không làm gì cả.
+                    // Re-check right before touching the service: if the session already
+                    // changed while the worker waited to be scheduled, do nothing.
                     if (stopped || SessionContext.currentSessionId() != heartbeatSessionId) {
                         return SessionValidationResult.SUPERSEDED;
                     }
@@ -183,12 +183,12 @@ public final class SessionMonitor {
             return;
         }
         if (result == SessionValidationResult.SUPERSEDED) {
-            // Kết quả thuộc phiên cũ; không được đụng phiên hiện tại.
+            // The result belongs to a stale session; never touch the current one.
             stop();
             return;
         }
         if (!stillCurrent(heartbeatSessionId, result)) {
-            // Worker của phiên cũ hoàn thành muộn sau logout/đăng nhập lại.
+            // A stale session's worker finished late, after logout/re-login.
             stop();
             return;
         }
@@ -212,9 +212,9 @@ public final class SessionMonitor {
         if (currentSessionId == heartbeatSessionId) {
             return true;
         }
-        // Service có thể vừa signOut đúng phiên này khi phát hiện EXPIRED,
-        // nên SessionContext có thể đã trở về 0. Chỉ chấp nhận trường hợp đó
-        // cho EXPIRED; nếu đã có phiên mới (khác 0) thì tuyệt đối bỏ qua.
+        // The service may have just signed out exactly this session on EXPIRED,
+        // so SessionContext may already be 0. Accept only that case
+        // for EXPIRED; if a new session exists (non-zero), always ignore.
         return result == SessionValidationResult.EXPIRED && currentSessionId == 0;
     }
 
@@ -264,13 +264,13 @@ public final class SessionMonitor {
 
         stop();
         if (sameSession && !SessionContext.signOutIfCurrent(heartbeatSessionId)) {
-            // Một luồng khác vừa đổi phiên; không báo UI của phiên mới.
+            // Another thread just switched sessions; never notify the new session's UI.
             return;
         }
 
         if (reason == EndReason.UNVERIFIABLE && heartbeatSessionId > 0) {
-            // Best-effort: đóng phiên trên CSDL để lần xác thực sau không thể
-            // dùng lại phiên đã bị bỏ rơi. Không chờ kết quả trước khi báo UI.
+            // Best-effort: close the DB session so later verification cannot
+            // reuse the abandoned session. Notify the UI without waiting for it.
             AsyncUi.runAsync(() -> authService.logout(heartbeatSessionId),
                     result -> { },
                     error -> LOGGER.log(Level.WARNING,

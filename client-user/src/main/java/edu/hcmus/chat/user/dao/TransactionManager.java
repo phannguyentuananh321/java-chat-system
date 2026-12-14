@@ -1,16 +1,16 @@
 package edu.hcmus.chat.user.dao;
 
 /**
- * Chạy một khối việc trong transaction.
+ * Runs a unit of work inside a transaction.
  *
- * <p>Được tách thành interface để unit test có thể thay bằng bản giả lập
- * (snapshot / rollback trên kho dữ liệu trong bộ nhớ).</p>
+ * <p>Extracted as an interface so unit tests can substitute a fake
+ * (snapshot/rollback over an in-memory store).</p>
  */
 public interface TransactionManager {
 
     /**
-     * Chạy {@code work} với một connection đang ở chế độ transaction.
-     * Commit khi thành công, rollback khi có exception.
+     * Runs {@code work} with a connection in transaction mode.
+     * Commits on success, rolls back on exception.
      */
     <T> T inTransaction(TransactionWork<T> work);
 }

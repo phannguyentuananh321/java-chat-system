@@ -2,8 +2,10 @@ package edu.hcmus.chat.user.ui;
 
 import edu.hcmus.chat.common.ui.Theme;
 import edu.hcmus.chat.user.service.AuthService;
+import edu.hcmus.chat.user.service.SocketChatService;
 import edu.hcmus.chat.user.service.UserServiceFactory;
 import edu.hcmus.chat.user.session.SessionContext;
+import edu.hcmus.chat.user.validation.PasswordPolicy;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -12,16 +14,15 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Hộp thoại đổi mật khẩu của người đang đăng nhập.
+ * Password-change dialog for the signed-in user.
  *
- * <p>Giữ phiên hiện tại, đóng các phiên khác (do service thực hiện trong cùng
- * transaction). Mật khẩu mới phải nhập lại để tránh gõ sai. Thao tác chạy nền
- * nên không chặn EDT.</p>
+ * <p>Keeps the current session and closes the others (done by the service in one
+ * transaction). The new password must be retyped to avoid typos. Runs in the background,
+ * so the EDT never blocks.</p>
  */
 public class ChangePasswordDialog extends JDialog {
 
     private static final Logger LOGGER = Logger.getLogger(ChangePasswordDialog.class.getName());
-    private static final int MIN_PASSWORD_LENGTH = 8;
 
     private final AuthService authService;
 
@@ -126,7 +127,14 @@ public class ChangePasswordDialog extends JDialog {
             setStatus("Vui lòng nhập mật khẩu hiện tại.", Theme.DANGER_COLOR);
             return;
         }
-        if (newPassword.length() < MIN_PASSWORD_LENGTH) {
+        // Check with the shared Service policy: minimum counted in Unicode code points,
+        // and reject anything over BCrypt's 72 UTF-8 bytes before
+        // calling the Service. Passwords are never trimmed or truncated.
+        if (PasswordPolicy.exceedsMaxBcryptBytes(newPassword)) {
+            setStatus("Mật khẩu mới quá dài. Vui lòng nhập mật khẩu tối đa 72 bytes.", Theme.DANGER_COLOR);
+            return;
+        }
+        if (!PasswordPolicy.isValid(newPassword)) {
             setStatus("Mật khẩu mới phải có ít nhất 8 ký tự.", Theme.DANGER_COLOR);
             return;
         }
@@ -141,6 +149,9 @@ public class ChangePasswordDialog extends JDialog {
                 success -> {
                     setBusy(false);
                     if (success) {
+                        if (UserServiceFactory.getChatService() instanceof SocketChatService socketChatService) {
+                            socketChatService.setConnectionPassword(newPassword.toCharArray());
+                        }
                         dispose();
                         JOptionPane.showMessageDialog(getOwner(),
                                 "Đổi mật khẩu thành công. Các phiên đăng nhập khác đã bị đóng.",

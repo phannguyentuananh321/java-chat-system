@@ -276,11 +276,11 @@ class SessionMonitorTest {
             SwingUtilities.invokeAndWait(() -> { });
             Thread.sleep(5);
         }
-        // handleResult đặt inFlight=false ngay khi bắt đầu xử lý, nên isIdle()
-        // chưa bảo đảm done() đã xử lý xong (ví dụ đã ghi mốc thời gian thất
-        // bại đầu tiên). Xả một runnable rỗng lên EDT: vì queue EDT xử lý
-        // theo thứ tự, khi runnable này chạy xong thì lần xử lý trước đó cũng
-        // đã hoàn tất — test chỉ được sửa đồng hồ giả sau điểm này.
+        // handleResult clears inFlight as soon as handling starts, so isIdle()
+        // does not prove done() finished (e.g. the first-failure timestamp recorded)
+        // yet). Flush an empty runnable through the EDT: the FIFO EDT queue
+        // runs it after the previous handling, so by then that handling is complete.
+        // Only after this point may the test advance the fake clock.
         SwingUtilities.invokeAndWait(() -> { });
     }
 
@@ -315,8 +315,8 @@ class SessionMonitorTest {
 
         @Override
         public SessionValidationResult validateSession(long expectedSessionId) {
-            // Cố ý bỏ qua expectedSessionId để mô phỏng worker cũ hoàn thành
-            // muộn với kết quả đã tính cho phiên cũ.
+            // Deliberately ignores expectedSessionId to simulate a stale worker finishing late
+            // with a result computed for the old session.
             return validateSession();
         }
 
@@ -374,11 +374,6 @@ class SessionMonitorTest {
 
         @Override
         public boolean requestPasswordReset(String email) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public boolean confirmPasswordReset(String token, String newPassword) {
             throw new UnsupportedOperationException();
         }
 

@@ -1,19 +1,19 @@
 package edu.hcmus.chat.user.session;
 
 /**
- * Kết quả xác minh phiên đăng nhập với CSDL.
+ * Result of verifying a login session against the database.
  *
- * <p>Bốn trạng thái được phân biệt rõ vì cách xử lý khác nhau:</p>
+ * <p>The four states are kept distinct because they are handled differently:</p>
  * <ul>
- *   <li>{@link #VALID}: phiên tồn tại, chưa revoke, chưa idle/absolute timeout.</li>
- *   <li>{@link #EXPIRED}: chắc chắn không còn dùng được. Service đóng phiên
- *       trong CSDL nếu còn mở và xoá trạng thái đăng nhập cục bộ.</li>
- *   <li>{@link #UNVERIFIABLE}: không liên hệ được CSDL nên chưa biết phiên
- *       còn hiệu lực hay không. Không được coi là hợp lệ; caller phải thử lại
- *       và fail-safe sau một khoảng thời gian.</li>
- *   <li>{@link #SUPERSEDED}: kết quả thuộc một phiên không còn là phiên hiện
- *       tại (logout rồi đăng nhập phiên mới, hoặc worker nền hoàn thành muộn).
- *       Tuyệt đối không được dùng kết quả này để thay đổi trạng thái hiện tại.</li>
+ *   <li>{@link #VALID}: the session exists, is not revoked, and hit no idle/absolute timeout.</li>
+ *   <li>{@link #EXPIRED}: definitely unusable. The service closes the session
+ *       in the DB if still open and clears local login state.</li>
+ *   <li>{@link #UNVERIFIABLE}: the DB is unreachable, so validity is unknown.
+ *       Must never count as valid; the caller must retry
+ * and fail safe after a grace period.</li>
+ *   <li>{@link #SUPERSEDED}: the result belongs to a session that is no longer the current
+ *       one (logged out and replaced, or a late background worker).
+ *       Never use it to change current state.</li>
  * </ul>
  */
 public enum SessionValidationResult {

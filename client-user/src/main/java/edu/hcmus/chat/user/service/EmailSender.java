@@ -1,15 +1,17 @@
 package edu.hcmus.chat.user.service;
 
 /**
- * Gửi token đặt lại mật khẩu cho người dùng.
+ * Emails a random temporary password to the user's registered address.
  *
- * <p>Phase 1 chưa gửi email thật; {@link OutboxEmailSender} ghi token ra
- * outbox cục bộ. Khi đội chốt thư viện SMTP, chỉ cần thay lớp này.</p>
+ * <p>Normally {@code SmtpEmailSender} sends a real email in
+ * production; in development without SMTP configured, {@link OutboxEmailSender}
+ * writes the temporary password to a local outbox for testing without a mail server.</p>
  */
 public interface EmailSender {
 
     /**
-     * @throws Exception khi không gửi được. Token tương ứng phải bị vô hiệu hoá.
+     * @throws Exception when delivery fails. The matching reset request
+     *         must be invalidated so the old password keeps working.
      */
-    void sendResetToken(String email, String token) throws Exception;
+    void sendTemporaryPassword(String email, String temporaryPassword) throws Exception;
 }
