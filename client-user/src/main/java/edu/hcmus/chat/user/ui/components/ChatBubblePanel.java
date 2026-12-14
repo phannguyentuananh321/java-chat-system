@@ -23,6 +23,7 @@ public class ChatBubblePanel extends JPanel {
     private final long messageId;
     private final int senderId;
     private final boolean mine;
+    private final JTextArea messageArea;
     private final JPanel bubbleContainer;
     private final Color originalBackground;
     private boolean selectable;
@@ -63,7 +64,7 @@ public class ChatBubblePanel extends JPanel {
         }
 
         // 2. Message text area (auto-wrapping JTextArea, 100% plain Java)
-        JTextArea messageArea = new JTextArea(messageContent);
+        messageArea = new JTextArea(messageContent);
         messageArea.setFont(Theme.FONT_REGULAR);
         messageArea.setEditable(false);
         messageArea.setFocusable(false);
@@ -166,6 +167,11 @@ public class ChatBubblePanel extends JPanel {
 
     public void setSelectable(boolean selectable, Consumer<Long> onToggle) {
         this.selectable = selectable;
+        String hint = selectable
+                ? "Bấm để chọn/bỏ chọn tin nhắn này"
+                : "Bấm để mở thao tác với tin nhắn (xóa, báo cáo...)";
+        bubbleContainer.setToolTipText(hint);
+        messageArea.setToolTipText(hint);
         if (onToggle != null) {
             this.onSelectionToggle = onToggle;
         }

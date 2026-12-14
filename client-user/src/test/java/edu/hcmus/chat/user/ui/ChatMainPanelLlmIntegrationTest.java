@@ -13,6 +13,7 @@ import edu.hcmus.chat.user.service.AuthServiceImplement;
 import edu.hcmus.chat.user.service.ChatServiceImplement;
 import edu.hcmus.chat.user.service.LlmService;
 import edu.hcmus.chat.user.session.SessionContext;
+import edu.hcmus.chat.user.ui.components.ChatBubblePanel;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -158,6 +159,99 @@ class ChatMainPanelLlmIntegrationTest {
         selectConversation(panel, directId);
         assertTrue(findButton(panel, "Gợi ý AI").isEnabled(),
                 "direct chat with messages must allow AI");
+    }
+
+    @Test
+    void multiSelectBarAppearsWithDeleteActionAndHasClearExit() throws Exception {
+        AuthServiceImplement authService = new AuthServiceImplement(
+                userDao, new SessionDaoImplement(), new PasswordResetRequestDaoImplement(),
+                new JdbcTransactionManager(), (email, temporaryPassword) -> { }, Clock.systemUTC());
+        int aliceId = registerWithKeys(authService, "Multi Alice");
+        int bobId = registerWithKeys(authService, "Multi Bob");
+        assertTrue(authService.login(usernameById(aliceId), "password123"));
+
+        int directId = chatDao.createOrOpenDirectConversation(aliceId, bobId);
+        createdConversationIds.add(directId);
+        assertTrue(chatDao.insertMessage(directId, bobId, "pick me to delete"));
+
+        AtomicReference<ChatMainPanel> panelRef = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> panelRef.set(new ChatMainPanel(new MetadataFakeLlm())));
+        ChatMainPanel panel = panelRef.get();
+        selectConversation(panel, directId);
+
+        JButton deleteButton = findButton(panel, "Xóa các tin đã chọn");
+        assertFalse(deleteButton.getParent().isVisible(),
+                "selection bar must be hidden outside selection mode");
+
+        SwingUtilities.invokeAndWait(panel::enterSelectionMode);
+        assertTrue(deleteButton.getParent().isVisible(), "entering selection mode must show the action bar");
+        assertFalse(deleteButton.isEnabled(), "nothing selected yet: delete stays disabled");
+
+        clickBubbleText(panel);
+        assertTrue(deleteButton.isEnabled(),
+                "selecting a message must enable the delete action (the user is never stuck)");
+
+        SwingUtilities.invokeAndWait(panel::exitSelectionMode);
+        assertFalse(deleteButton.getParent().isVisible(), "exiting selection mode hides the bar again");
+    }
+
+    private static void clickBubbleText(ChatMainPanel panel) throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            ChatBubblePanel bubble = findBubble(panel);
+            JTextArea area = findTextArea(bubble);
+            var event = new java.awt.event.MouseEvent(area,
+                    java.awt.event.MouseEvent.MOUSE_CLICKED, 0L, 0, 5, 5, 1, false,
+                    java.awt.event.MouseEvent.BUTTON1);
+            for (var listener : area.getMouseListeners()) {
+                listener.mouseClicked(event);
+            }
+        });
+    }
+
+    private static ChatBubblePanel findBubble(Container root) {
+        ChatBubblePanel found = findBubbleOrNull(root);
+        if (found == null) {
+            throw new AssertionError("no message bubble found");
+        }
+        return found;
+    }
+
+    private static ChatBubblePanel findBubbleOrNull(Container root) {
+        for (Component component : root.getComponents()) {
+            if (component instanceof ChatBubblePanel bubble) {
+                return bubble;
+            }
+            if (component instanceof Container container) {
+                ChatBubblePanel found = findBubbleOrNull(container);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static JTextArea findTextArea(Container root) {
+        JTextArea found = findTextAreaOrNull(root);
+        if (found == null) {
+            throw new AssertionError("no message text area found");
+        }
+        return found;
+    }
+
+    private static JTextArea findTextAreaOrNull(Container root) {
+        for (Component component : root.getComponents()) {
+            if (component instanceof JTextArea area) {
+                return area;
+            }
+            if (component instanceof Container container) {
+                JTextArea found = findTextAreaOrNull(container);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
     }
 
     private int findConversationId(int userId, String name) {

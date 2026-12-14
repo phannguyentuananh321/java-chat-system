@@ -66,6 +66,9 @@ public class ChatMainPanel extends JPanel {
     private Runnable onLogoutRequested;
 
     private JMenuItem conversationManageItem;
+    private JPanel selectionBar;
+    private JLabel selectionCountLabel;
+    private JButton deleteSelectedButton;
 
     private DefaultListModel<DummyContact> contactListModel;
     private JList<DummyContact> contactList;
@@ -92,6 +95,14 @@ public class ChatMainPanel extends JPanel {
     ChatMainPanel(LlmService llmService) {
         this.llmService = java.util.Objects.requireNonNull(llmService, "llmService");
         initComponents();
+        getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(
+                KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0), "exitSelectionMode");
+        getActionMap().put("exitSelectionMode", new AbstractAction() {
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent e) {
+                exitSelectionMode();
+            }
+        });
         if (chatService instanceof SocketChatService socketChatService) {
             socketChatService.setOnMessageReceived(messageReceivedListener);
             socketChatService.addDataChangedListener(dataChangedListener);
@@ -273,7 +284,13 @@ public class ChatMainPanel extends JPanel {
         conversationManageItem.addActionListener(e -> openGroupManage());
         conversationMenu.add(conversationManageItem);
         JMenuItem selectManyItem = new JMenuItem("Chọn nhiều tin nhắn để xóa");
-        selectManyItem.addActionListener(e -> enterSelectionMode());
+        selectManyItem.addActionListener(e -> {
+            if (selectionMode) {
+                exitSelectionMode();
+            } else {
+                enterSelectionMode();
+            }
+        });
         conversationMenu.add(selectManyItem);
         JMenuItem clearHistoryItem = new JMenuItem("Xóa toàn bộ lịch sử chat");
         clearHistoryItem.addActionListener(e -> handleClearHistory());
@@ -359,7 +376,28 @@ public class ChatMainPanel extends JPanel {
         inputBar.add(inputActions, BorderLayout.EAST);
         refreshLlmButtons();
 
-        chatPanel.add(inputBar, BorderLayout.SOUTH);
+        // Contextual multi-select bar: only visible in selection mode, right
+        // above the input row, so the delete/exit actions are always obvious.
+        selectionBar = new JPanel(new BorderLayout(10, 0));
+        selectionBar.setOpaque(true);
+        selectionBar.setBackground(Theme.BG_SURFACE);
+        selectionBar.setBorder(new CompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.BORDER_COLOR),
+                new EmptyBorder(6, 20, 6, 20)));
+        selectionCountLabel = new JLabel("Chế độ chọn nhiều tin nhắn: bấm vào từng tin để chọn/bỏ chọn");
+        selectionCountLabel.setFont(Theme.FONT_REGULAR);
+        selectionBar.add(selectionCountLabel, BorderLayout.WEST);
+        deleteSelectedButton = Theme.createSecondaryButton("Xóa các tin đã chọn");
+        deleteSelectedButton.setEnabled(false);
+        deleteSelectedButton.addActionListener(e -> handleDeleteSelectedMessages());
+        selectionBar.add(deleteSelectedButton, BorderLayout.EAST);
+        selectionBar.setVisible(false);
+
+        JPanel southContainer = new JPanel(new BorderLayout());
+        southContainer.setOpaque(false);
+        southContainer.add(selectionBar, BorderLayout.NORTH);
+        southContainer.add(inputBar, BorderLayout.CENTER);
+        chatPanel.add(southContainer, BorderLayout.SOUTH);
         return chatPanel;
     }
 
@@ -494,6 +532,10 @@ public class ChatMainPanel extends JPanel {
         llmGeneration++;
         currentConversationAiAllowed = false;
         currentConversationMessageCount = 0;
+        if (selectionBar != null) {
+            selectionBar.setVisible(false);
+            revalidateSelectionBar();
+        }
         this.currentActiveContact = contact;
         refreshLlmButtons();
         selectedMessageIds.clear();
@@ -574,7 +616,7 @@ public class ChatMainPanel extends JPanel {
         });
     }
 
-    private void enterSelectionMode() {
+    void enterSelectionMode() {
         if (selectionMode || currentActiveContact == null) {
             return;
         }
@@ -584,9 +626,14 @@ public class ChatMainPanel extends JPanel {
             bubble.setSelectable(true, this::toggleMessageSelection);
             bubble.setSelectedVisual(false);
         });
+        if (selectionBar != null) {
+            selectionBar.setVisible(true);
+        }
+        updateSelectionBar();
+        revalidateSelectionBar();
     }
 
-    private void exitSelectionMode() {
+    void exitSelectionMode() {
         if (!selectionMode) {
             return;
         }
@@ -596,6 +643,29 @@ public class ChatMainPanel extends JPanel {
             bubble.setSelectable(false, this::toggleMessageSelection);
             bubble.setSelectedVisual(false);
         });
+        if (selectionBar != null) {
+            selectionBar.setVisible(false);
+        }
+        updateSelectionBar();
+        revalidateSelectionBar();
+    }
+
+    private void updateSelectionBar() {
+        if (selectionCountLabel == null || deleteSelectedButton == null) {
+            return;
+        }
+        int count = selectedMessageIds.size();
+        selectionCountLabel.setText(count == 0
+                ? "Chế độ chọn nhiều tin nhắn: bấm vào từng tin để chọn/bỏ chọn"
+                : "Đã chọn " + count + " tin nhắn");
+        deleteSelectedButton.setEnabled(selectionMode && count > 0);
+    }
+
+    private void revalidateSelectionBar() {
+        if (selectionBar != null && selectionBar.getParent() != null) {
+            selectionBar.getParent().revalidate();
+            selectionBar.getParent().repaint();
+        }
     }
 
     private void toggleMessageSelection(long messageId) {
@@ -605,6 +675,7 @@ public class ChatMainPanel extends JPanel {
         if (!selectedMessageIds.remove(messageId)) {
             selectedMessageIds.add(messageId);
         }
+        updateSelectionBar();
     }
 
     /** Message operations live on the bubble popup, not on the cramped header bar. */
