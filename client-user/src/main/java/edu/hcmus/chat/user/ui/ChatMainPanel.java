@@ -60,6 +60,9 @@ public class ChatMainPanel extends JPanel {
      */
     private boolean currentConversationAiAllowed;
     private int currentConversationMessageCount;
+    private final javax.swing.Timer presenceTimer =
+            new javax.swing.Timer(30_000, event -> refreshConversationsIfChanged());
+    private String lastConversationsSnapshot = "";
     private final Consumer<Integer> messageReceivedListener = this::handleIncomingMessage;
     private final Consumer<SocketChatService.DataChanged> dataChangedListener = this::handleDataChanged;
 
@@ -108,6 +111,7 @@ public class ChatMainPanel extends JPanel {
             socketChatService.addDataChangedListener(dataChangedListener);
         }
         loadConversations();
+        presenceTimer.start();
     }
 
     private void initComponents() {
@@ -390,7 +394,13 @@ public class ChatMainPanel extends JPanel {
         deleteSelectedButton = Theme.createSecondaryButton("Xóa các tin đã chọn");
         deleteSelectedButton.setEnabled(false);
         deleteSelectedButton.addActionListener(e -> handleDeleteSelectedMessages());
-        selectionBar.add(deleteSelectedButton, BorderLayout.EAST);
+        JButton cancelSelectionButton = Theme.createSecondaryButton("Hủy chọn");
+        cancelSelectionButton.addActionListener(e -> exitSelectionMode());
+        JPanel selectionActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        selectionActions.setOpaque(false);
+        selectionActions.add(cancelSelectionButton);
+        selectionActions.add(deleteSelectedButton);
+        selectionBar.add(selectionActions, BorderLayout.EAST);
         selectionBar.setVisible(false);
 
         JPanel southContainer = new JPanel(new BorderLayout());
@@ -414,6 +424,7 @@ public class ChatMainPanel extends JPanel {
         }
         allConversations.clear();
         allConversations.addAll(conversations);
+        lastConversationsSnapshot = snapshotOf(allConversations);
         applyConversationFilter();
     }
 
@@ -447,7 +458,44 @@ public class ChatMainPanel extends JPanel {
     }
 
     /** Unregisters realtime listeners; invoked when this panel leaves the display hierarchy. */
+    /**
+     * Periodic presence refresh: online flags derived from the 3-minute
+     * last_seen window expire with time alone (no event fires), so poll the
+     * conversation list snapshot every 30s and reload only when it changed.
+     * Also keeps the list fresh in JDBC-fallback mode.
+     */
+    private void refreshConversationsIfChanged() {
+        if (!SessionContext.isOperational()) {
+            return;
+        }
+        try {
+            var fresh = chatService.getConversations();
+            if (snapshotOf(fresh).equals(lastConversationsSnapshot)) {
+                return;
+            }
+            int currentId = currentActiveContact == null ? -1 : currentActiveContact.conversationId();
+            loadConversations();
+            if (currentId > 0) {
+                selectConversationById(currentId);
+            }
+        } catch (IllegalStateException ignored) {
+            // Session becomes unverifiable between polls; the monitor handles it.
+        }
+    }
+
+    private static String snapshotOf(List<DummyContact> contacts) {
+        StringBuilder snapshot = new StringBuilder();
+        for (DummyContact contact : contacts) {
+            snapshot.append(contact.conversationId()).append('|')
+                    .append(contact.isOnline()).append('|')
+                    .append(contact.unreadCount()).append('|')
+                    .append(contact.lastMessage()).append(';');
+        }
+        return snapshot.toString();
+    }
+
     void closeRealtimeUpdates() {
+        presenceTimer.stop();
         if (chatService instanceof SocketChatService socketChatService) {
             socketChatService.removeDataChangedListener(dataChangedListener);
             socketChatService.setOnMessageReceived(null);
@@ -1206,11 +1254,18 @@ public class ChatMainPanel extends JPanel {
             return;
         }
 
+        boolean sent;
         try {
-            chatService.sendMessage(currentActiveContact.conversationId(), content);
+            sent = chatService.sendMessage(currentActiveContact.conversationId(), content);
         } catch (IllegalStateException e) {
             activeChatStatusLabel.setText("Chưa xác minh phiên đăng nhập");
             activeChatStatusLabel.setForeground(Theme.DANGER_COLOR);
+            return;
+        }
+        if (!sent) {
+            JOptionPane.showMessageDialog(this,
+                    "Không gửi được tin nhắn. Nội dung vẫn được giữ trong ô nhập, vui lòng thử lại.",
+                    "Gửi tin nhắn", JOptionPane.ERROR_MESSAGE);
             return;
         }
         messageInputField.setText("");

@@ -180,19 +180,21 @@ class ChatMainPanelLlmIntegrationTest {
         selectConversation(panel, directId);
 
         JButton deleteButton = findButton(panel, "Xóa các tin đã chọn");
-        assertFalse(deleteButton.getParent().isVisible(),
+        assertFalse(deleteButton.getParent().getParent().isVisible(),
                 "selection bar must be hidden outside selection mode");
 
         SwingUtilities.invokeAndWait(panel::enterSelectionMode);
-        assertTrue(deleteButton.getParent().isVisible(), "entering selection mode must show the action bar");
+        assertTrue(deleteButton.getParent().getParent().isVisible(), "entering selection mode must show the action bar");
         assertFalse(deleteButton.isEnabled(), "nothing selected yet: delete stays disabled");
 
         clickBubbleText(panel);
         assertTrue(deleteButton.isEnabled(),
                 "selecting a message must enable the delete action (the user is never stuck)");
 
-        SwingUtilities.invokeAndWait(panel::exitSelectionMode);
-        assertFalse(deleteButton.getParent().isVisible(), "exiting selection mode hides the bar again");
+        JButton cancelButton = findButton(panel, "Hủy chọn");
+        SwingUtilities.invokeAndWait(cancelButton::doClick);
+        assertFalse(deleteButton.getParent().getParent().isVisible(),
+                "the bar's cancel button must exit selection mode and hide the bar");
     }
 
     private static void clickBubbleText(ChatMainPanel panel) throws Exception {
