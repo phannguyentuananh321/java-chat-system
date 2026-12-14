@@ -253,5 +253,30 @@ class CreateGroupDialogTest {
         public List<ChatService.MessageSearchHit> searchMessages(String query, Integer conversationId) {
             return List.of();
         }
+
+        @Override
+        public boolean renameGroup(int conversationId, String newName) {
+            return true;
+        }
+
+        @Override
+        public boolean addGroupMembers(int conversationId, List<Integer> newUserIds) {
+            return true;
+        }
+
+        @Override
+        public boolean setGroupMemberAdmin(int conversationId, int targetUserId, boolean admin) {
+            return true;
+        }
+
+        @Override
+        public boolean removeGroupMember(int conversationId, int targetUserId) {
+            return true;
+        }
+
+        @Override
+        public List<ChatService.GroupMemberInfo> getGroupMembers(int conversationId) {
+            return List.of();
+        }
     }
 }

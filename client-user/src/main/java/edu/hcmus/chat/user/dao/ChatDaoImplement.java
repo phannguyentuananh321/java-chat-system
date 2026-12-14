@@ -82,6 +82,8 @@ public class ChatDaoImplement implements ChatDao {
             m.sender_id,
             u.full_name AS sender_name,
             m.content,
+            m.key_version,
+            m.nonce,
             DATE_FORMAT(m.sent_at, '%d/%m/%Y %H:%i') AS sent_time
     FROM messages m
     JOIN users u ON u.user_id = m.sender_id
@@ -102,6 +104,8 @@ public class ChatDaoImplement implements ChatDao {
     """;
     
     private static final String INSERT_MESSAGE_SQL = "INSERT INTO messages (conversation_id, sender_id, content) VALUES (?, ?, ?)";
+    private static final String INSERT_ENCRYPTED_MESSAGE_SQL =
+            "INSERT INTO messages (conversation_id, sender_id, content, key_version, nonce) VALUES (?, ?, ?, ?, ?)";
     private static final String TOUCH_CONVERSATION_SQL = "UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE conversation_id = ?";
     private static final String INSERT_GROUP_SQL = "INSERT INTO conversations (conversation_type, title, created_by_user_id) VALUES ('GROUP', ?, ?)";
     private static final String INSERT_MEMBER_SQL = "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, ?)";
@@ -150,13 +154,17 @@ public class ChatDaoImplement implements ChatDao {
                 while (rs.next()) {
                     int senderId = rs.getInt("sender_id");
                     boolean isMe = senderId == userId;
+                    String nonce = rs.getString("nonce");
                     messages.add(new DummyMessage(
                         rs.getLong("message_id"),
                         senderId,
                         isMe ? "Tôi" : rs.getString("sender_name"),
                         rs.getString("content"),
                         rs.getString("sent_time"),
-                        isMe
+                        isMe,
+                        nonce != null,
+                        rs.getInt("key_version"),
+                        nonce
                     ));
                 }
             }
@@ -437,7 +445,7 @@ public class ChatDaoImplement implements ChatDao {
                                  AND cm2.left_at IS NULL
                                LIMIT 1)
                     END AS conversation_name,
-                    m.message_id, m.sender_id, su.full_name AS sender_name, m.content,
+                    m.message_id, m.sender_id, su.full_name AS sender_name, m.content, m.key_version, m.nonce,
                     DATE_FORMAT(m.sent_at, '%d/%m/%Y %H:%i') AS sent_time
                 FROM messages m
                 JOIN conversations c ON c.conversation_id = m.conversation_id
@@ -472,6 +480,7 @@ public class ChatDaoImplement implements ChatDao {
             try (ResultSet rs = stmt.executeQuery()) {
                 while (rs.next()) {
                     int senderId = rs.getInt("sender_id");
+                    String hitNonce = rs.getString("nonce");
                     hits.add(new edu.hcmus.chat.user.service.ChatService.MessageSearchHit(
                             rs.getInt("conversation_id"),
                             rs.getString("conversation_name"),
@@ -480,7 +489,10 @@ public class ChatDaoImplement implements ChatDao {
                             senderId == userId ? "Tôi" : rs.getString("sender_name"),
                             rs.getString("content"),
                             rs.getString("sent_time"),
-                            senderId == userId
+                            senderId == userId,
+                            hitNonce != null,
+                            rs.getInt("key_version"),
+                            hitNonce
                     ));
                 }
             }
@@ -489,6 +501,468 @@ public class ChatDaoImplement implements ChatDao {
             e.printStackTrace();
         }
         return hits;
+    }
+
+    @Override
+    public EncryptionInfo findEncryptionInfo(int conversationId) {
+        String sql = "SELECT is_encrypted, current_key_version FROM conversations WHERE conversation_id = ?";
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, conversationId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (rs.next()) {
+                    return new EncryptionInfo(rs.getBoolean("is_encrypted"),
+                            rs.getInt("current_key_version"));
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("Lỗi đọc trạng thái mã hoá hội thoại: " + e.getMessage());
+            e.printStackTrace();
+        }
+        return new EncryptionInfo(false, 0);
+    }
+
+    @Override
+    public String findPublicKeyByUserId(int userId) {
+        String sql = "SELECT public_key FROM users WHERE user_id = ? AND deleted_at IS NULL";
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, userId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        } catch (SQLException e) {
+            System.err.println("Lỗi đọc public key: " + e.getMessage());
+            e.printStackTrace();
+            return null;
+        }
+    }
+
+    @Override
+    public String findWrappedGroupKey(int conversationId, int userId, int keyVersion) {
+        String sql = "SELECT encrypted_group_key FROM conversation_member_keys "
+                + "WHERE conversation_id = ? AND user_id = ? AND key_version = ?";
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, conversationId);
+            stmt.setInt(2, userId);
+            stmt.setInt(3, keyVersion);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        } catch (SQLException e) {
+            System.err.println("Lỗi đọc khoá nhóm đã bọc: " + e.getMessage());
+            e.printStackTrace();
+            return null;
+        }
+    }
+
+    @Override
+    public boolean insertEncryptedMessage(int conversationId, int senderId, String ciphertextBase64,
+                                          int keyVersion, String nonceBase64) {
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                if (!isActiveMember(conn, conversationId, senderId)) {
+                    conn.rollback();
+                    return false;
+                }
+                try (PreparedStatement stmt = conn.prepareStatement(INSERT_ENCRYPTED_MESSAGE_SQL)) {
+                    stmt.setInt(1, conversationId);
+                    stmt.setInt(2, senderId);
+                    stmt.setString(3, ciphertextBase64);
+                    stmt.setInt(4, keyVersion);
+                    stmt.setString(5, nonceBase64);
+                    if (stmt.executeUpdate() == 0) {
+                        conn.rollback();
+                        return false;
+                    }
+                }
+                try (PreparedStatement touch = conn.prepareStatement(TOUCH_CONVERSATION_SQL)) {
+                    touch.setInt(1, conversationId);
+                    touch.executeUpdate();
+                }
+                conn.commit();
+                return true;
+            } catch (SQLException e) {
+                conn.rollback();
+                System.err.println("Lỗi gửi tin nhắn mã hoá: " + e.getMessage());
+                e.printStackTrace();
+                return false;
+            }
+        } catch (SQLException e) {
+            System.err.println("Lỗi kết nối khi gửi tin nhắn mã hoá: " + e.getMessage());
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    @Override
+    public boolean createEncryptedGroupConversation(String groupName, int creatorId,
+                                                    List<Integer> memberIds,
+                                                    java.util.Map<Integer, String> wrappedKeyByUserId) {
+        java.util.Set<Integer> members = new java.util.LinkedHashSet<>();
+        if (memberIds != null) {
+            for (Integer id : memberIds) {
+                if (id != null && id != creatorId) {
+                    members.add(id);
+                }
+            }
+        }
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                int conversationId;
+                try (PreparedStatement stmt = conn.prepareStatement(
+                        "INSERT INTO conversations (conversation_type, title, created_by_user_id, "
+                                + "is_encrypted, current_key_version) VALUES ('GROUP', ?, ?, TRUE, 1)",
+                        Statement.RETURN_GENERATED_KEYS)) {
+                    stmt.setString(1, groupName);
+                    stmt.setInt(2, creatorId);
+                    stmt.executeUpdate();
+                    try (ResultSet keys = stmt.getGeneratedKeys()) {
+                        if (!keys.next()) {
+                            conn.rollback();
+                            return false;
+                        }
+                        conversationId = keys.getInt(1);
+                    }
+                }
+
+                try (PreparedStatement stmt = conn.prepareStatement(INSERT_MEMBER_SQL)) {
+                    addMemberBatch(stmt, conversationId, creatorId, "ADMIN");
+                    for (Integer memberId : members) {
+                        addMemberBatch(stmt, conversationId, memberId, "MEMBER");
+                    }
+                    stmt.executeBatch();
+                }
+
+                try (PreparedStatement stmt = conn.prepareStatement(
+                        "INSERT INTO conversation_member_keys "
+                                + "(conversation_id, user_id, key_version, encrypted_group_key) VALUES (?, ?, 1, ?)")) {
+                    for (var entry : wrappedKeyByUserId.entrySet()) {
+                        stmt.setInt(1, conversationId);
+                        stmt.setInt(2, entry.getKey());
+                        stmt.setString(3, entry.getValue());
+                        stmt.addBatch();
+                    }
+                    stmt.executeBatch();
+                }
+
+                conn.commit();
+                return true;
+            } catch (SQLException e) {
+                conn.rollback();
+                System.err.println("Lỗi tạo nhóm mã hoá: " + e.getMessage());
+                e.printStackTrace();
+                return false;
+            }
+        } catch (SQLException e) {
+            System.err.println("Lỗi kết nối khi tạo nhóm mã hoá: " + e.getMessage());
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    @Override
+    public boolean renameGroup(int conversationId, int actorId, String newTitle) {
+        String sql = "UPDATE conversations c "
+                + "JOIN conversation_members cm ON cm.conversation_id = c.conversation_id "
+                + "AND cm.user_id = ? AND cm.left_at IS NULL "
+                + "SET c.title = ? WHERE c.conversation_id = ? AND c.conversation_type = 'GROUP'";
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, actorId);
+            stmt.setString(2, newTitle);
+            stmt.setInt(3, conversationId);
+            return stmt.executeUpdate() > 0;
+        } catch (SQLException e) {
+            System.err.println("Lỗi đổi tên nhóm: " + e.getMessage());
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    @Override
+    public boolean addGroupMembers(int conversationId, int actorId, List<Integer> newUserIds,
+                                   java.util.Map<Integer, String> wrappedKeysForNewVersion) {
+        java.util.Set<Integer> targets = new java.util.LinkedHashSet<>();
+        if (newUserIds != null) {
+            for (Integer id : newUserIds) {
+                if (id != null && id != actorId) {
+                    targets.add(id);
+                }
+            }
+        }
+        if (targets.isEmpty()) {
+            return false;
+        }
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                if (!isActiveMember(conn, conversationId, actorId)) {
+                    conn.rollback();
+                    return false;
+                }
+                if (!allUsersExist(conn, targets)) {
+                    conn.rollback();
+                    return false;
+                }
+
+                try (PreparedStatement stmt = conn.prepareStatement(
+                        "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'MEMBER') "
+                                + "ON DUPLICATE KEY UPDATE left_at = NULL, joined_at = CURRENT_TIMESTAMP")) {
+                    for (Integer targetId : targets) {
+                        stmt.setInt(1, conversationId);
+                        stmt.setInt(2, targetId);
+                        stmt.addBatch();
+                    }
+                    stmt.executeBatch();
+                }
+
+                if (isEncryptedLocked(conn, conversationId)) {
+                    if (wrappedKeysForNewVersion == null || wrappedKeysForNewVersion.isEmpty()
+                            || !rotateGroupKeyLocked(conn, conversationId, wrappedKeysForNewVersion)) {
+                        conn.rollback();
+                        return false;
+                    }
+                }
+
+                conn.commit();
+                return true;
+            } catch (SQLException e) {
+                conn.rollback();
+                System.err.println("Lỗi thêm thành viên nhóm: " + e.getMessage());
+                e.printStackTrace();
+                return false;
+            }
+        } catch (SQLException e) {
+            System.err.println("Lỗi kết nối khi thêm thành viên nhóm: " + e.getMessage());
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    @Override
+    public boolean setGroupMemberAdmin(int conversationId, int actorId, int targetUserId, boolean admin) {
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                if (!isGroupAdmin(conn, conversationId, actorId)) {
+                    conn.rollback();
+                    return false;
+                }
+                int updated;
+                try (PreparedStatement stmt = conn.prepareStatement(
+                        "UPDATE conversation_members SET member_role = ? "
+                                + "WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL")) {
+                    stmt.setString(1, admin ? "ADMIN" : "MEMBER");
+                    stmt.setInt(2, conversationId);
+                    stmt.setInt(3, targetUserId);
+                    updated = stmt.executeUpdate();
+                }
+                if (updated == 0) {
+                    conn.rollback();
+                    return false;
+                }
+                conn.commit();
+                return true;
+            } catch (SQLException e) {
+                conn.rollback();
+                System.err.println("Lỗi gán quyền admin nhóm: " + e.getMessage());
+                e.printStackTrace();
+                return false;
+            }
+        } catch (SQLException e) {
+            System.err.println("Lỗi kết nối khi gán quyền admin nhóm: " + e.getMessage());
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    @Override
+    public boolean removeGroupMember(int conversationId, int actorId, int targetUserId,
+                                     java.util.Map<Integer, String> wrappedKeysForNewVersion) {
+        if (targetUserId == actorId) {
+            return false;
+        }
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                if (!isGroupAdmin(conn, conversationId, actorId)) {
+                    conn.rollback();
+                    return false;
+                }
+                int updated;
+                try (PreparedStatement stmt = conn.prepareStatement(
+                        "UPDATE conversation_members SET left_at = CURRENT_TIMESTAMP "
+                                + "WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL")) {
+                    stmt.setInt(1, conversationId);
+                    stmt.setInt(2, targetUserId);
+                    updated = stmt.executeUpdate();
+                }
+                if (updated == 0) {
+                    conn.rollback();
+                    return false;
+                }
+
+                if (isEncryptedLocked(conn, conversationId)) {
+                    if (wrappedKeysForNewVersion == null || wrappedKeysForNewVersion.isEmpty()
+                            || !rotateGroupKeyLocked(conn, conversationId, wrappedKeysForNewVersion)) {
+                        conn.rollback();
+                        return false;
+                    }
+                }
+
+                conn.commit();
+                return true;
+            } catch (SQLException e) {
+                conn.rollback();
+                System.err.println("Lỗi xoá thành viên nhóm: " + e.getMessage());
+                e.printStackTrace();
+                return false;
+            }
+        } catch (SQLException e) {
+            System.err.println("Lỗi kết nối khi xoá thành viên nhóm: " + e.getMessage());
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    @Override
+    public List<GroupMemberView> findGroupMembers(int conversationId) {
+        String sql = "SELECT u.user_id, u.username, u.full_name, cm.member_role "
+                + "FROM conversation_members cm JOIN users u ON u.user_id = cm.user_id "
+                + "WHERE cm.conversation_id = ? AND cm.left_at IS NULL AND u.deleted_at IS NULL "
+                + "ORDER BY (cm.member_role = 'ADMIN') DESC, cm.joined_at, u.user_id";
+        List<GroupMemberView> members = new ArrayList<>();
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, conversationId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    members.add(new GroupMemberView(rs.getInt("user_id"), rs.getString("username"),
+                            rs.getString("full_name"), rs.getString("member_role")));
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("Lỗi tải thành viên nhóm: " + e.getMessage());
+            e.printStackTrace();
+        }
+        return members;
+    }
+
+    private static boolean isActiveMember(Connection conn, int conversationId, int userId) throws SQLException {
+        try (PreparedStatement stmt = conn.prepareStatement(
+                "SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL")) {
+            stmt.setInt(1, conversationId);
+            stmt.setInt(2, userId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    private static boolean isGroupAdmin(Connection conn, int conversationId, int userId) throws SQLException {
+        try (PreparedStatement stmt = conn.prepareStatement(
+                "SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ? "
+                        + "AND member_role = 'ADMIN' AND left_at IS NULL")) {
+            stmt.setInt(1, conversationId);
+            stmt.setInt(2, userId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    private static boolean allUsersExist(Connection conn, java.util.Set<Integer> userIds) throws SQLException {
+        StringBuilder placeholders = new StringBuilder();
+        for (int i = 0; i < userIds.size(); i++) {
+            if (i > 0) {
+                placeholders.append(", ");
+            }
+            placeholders.append("?");
+        }
+        String sql = "SELECT COUNT(*) FROM users WHERE user_id IN (" + placeholders + ") AND deleted_at IS NULL";
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            int index = 1;
+            for (Integer id : userIds) {
+                stmt.setInt(index++, id);
+            }
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() && rs.getInt(1) == userIds.size();
+            }
+        }
+    }
+
+    /**
+     * Xoay khoá nhóm trong transaction hiện tại: tăng phiên bản, cập nhật
+     * conversation và lưu khoá mới đã bọc cho đúng tập thành viên đang hoạt
+     * động. Trả false (để caller rollback) nếu tập khoá bọc không khớp.
+     */
+    private static boolean isEncryptedLocked(Connection conn, int conversationId) throws SQLException {
+        try (PreparedStatement stmt = conn.prepareStatement(
+                "SELECT is_encrypted FROM conversations WHERE conversation_id = ? FOR UPDATE")) {
+            stmt.setInt(1, conversationId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() && rs.getBoolean(1);
+            }
+        }
+    }
+
+    private boolean rotateGroupKeyLocked(Connection conn, int conversationId,
+                                         java.util.Map<Integer, String> wrappedKeysForNewVersion) throws SQLException {
+        int currentVersion;
+        boolean encrypted;
+        try (PreparedStatement stmt = conn.prepareStatement(
+                "SELECT is_encrypted, current_key_version FROM conversations WHERE conversation_id = ? FOR UPDATE")) {
+            stmt.setInt(1, conversationId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (!rs.next()) {
+                    return false;
+                }
+                encrypted = rs.getBoolean("is_encrypted");
+                currentVersion = rs.getInt("current_key_version");
+            }
+        }
+        if (!encrypted) {
+            return wrappedKeysForNewVersion.isEmpty();
+        }
+
+        List<Integer> activeMembers = new ArrayList<>();
+        try (PreparedStatement stmt = conn.prepareStatement(
+                "SELECT user_id FROM conversation_members WHERE conversation_id = ? AND left_at IS NULL")) {
+            stmt.setInt(1, conversationId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    activeMembers.add(rs.getInt(1));
+                }
+            }
+        }
+        if (!wrappedKeysForNewVersion.keySet().equals(new java.util.HashSet<>(activeMembers))) {
+            return false;
+        }
+
+        int newVersion = currentVersion + 1;
+        try (PreparedStatement stmt = conn.prepareStatement(
+                "UPDATE conversations SET current_key_version = ? WHERE conversation_id = ?")) {
+            stmt.setInt(1, newVersion);
+            stmt.setInt(2, conversationId);
+            stmt.executeUpdate();
+        }
+        try (PreparedStatement stmt = conn.prepareStatement(
+                "INSERT INTO conversation_member_keys "
+                        + "(conversation_id, user_id, key_version, encrypted_group_key) VALUES (?, ?, ?, ?)")) {
+            for (var entry : wrappedKeysForNewVersion.entrySet()) {
+                stmt.setInt(1, conversationId);
+                stmt.setInt(2, entry.getKey());
+                stmt.setInt(3, newVersion);
+                stmt.setString(4, entry.getValue());
+                stmt.addBatch();
+            }
+            stmt.executeBatch();
+        }
+        return true;
     }
 
     private static void addMemberBatch(PreparedStatement stmt, int conversationId, int userId, String role) throws SQLException {

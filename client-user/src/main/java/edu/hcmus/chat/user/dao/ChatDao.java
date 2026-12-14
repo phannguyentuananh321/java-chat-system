@@ -12,6 +12,9 @@ public interface ChatDao {
     boolean insertMessage(int conversationId, int senderId, String content);
     boolean createGroupConversation(String groupName, int creatorId, List<Integer> memberIds);
 
+    boolean createEncryptedGroupConversation(String groupName, int creatorId, List<Integer> memberIds,
+                                             java.util.Map<Integer, String> wrappedKeyByUserId);
+
     /**
      * Mở hội thoại 1-1 sẵn có giữa hai người hoặc tạo mới nếu chưa có.
      *
@@ -27,4 +30,31 @@ public interface ChatDao {
     boolean deleteSelectedMessages(int conversationId, int userId, List<Long> messageIds);
 
     List<ChatService.MessageSearchHit> searchMessages(int userId, String query, Integer conversationId);
+
+    boolean renameGroup(int conversationId, int actorId, String newTitle);
+
+    boolean addGroupMembers(int conversationId, int actorId, List<Integer> newUserIds,
+                            java.util.Map<Integer, String> wrappedKeysForNewVersion);
+
+    boolean setGroupMemberAdmin(int conversationId, int actorId, int targetUserId, boolean admin);
+
+    boolean removeGroupMember(int conversationId, int actorId, int targetUserId,
+                              java.util.Map<Integer, String> wrappedKeysForNewVersion);
+
+    List<GroupMemberView> findGroupMembers(int conversationId);
+
+    EncryptionInfo findEncryptionInfo(int conversationId);
+
+    String findPublicKeyByUserId(int userId);
+
+    String findWrappedGroupKey(int conversationId, int userId, int keyVersion);
+
+    boolean insertEncryptedMessage(int conversationId, int senderId, String ciphertextBase64,
+                                   int keyVersion, String nonceBase64);
+
+    record EncryptionInfo(boolean encrypted, int currentKeyVersion) {
+    }
+
+    record GroupMemberView(int userId, String username, String fullName, String memberRole) {
+    }
 }

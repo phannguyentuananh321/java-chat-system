@@ -119,8 +119,8 @@ public class UserDaoImplement implements UserDao {
 
     @Override
     public void insertUser(User user, String passwordHash) {
-        String sql = "INSERT INTO users (username, password_hash, full_name, email, address, date_of_birth, gender, account_status, role) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        String sql = "INSERT INTO users (username, password_hash, full_name, email, address, date_of_birth, gender, account_status, role, public_key, encrypted_private_key) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         try (Connection connection = DatabaseConnection.getConnection();
              PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, user.username());
@@ -132,6 +132,8 @@ public class UserDaoImplement implements UserDao {
             statement.setString(7, user.gender() == null ? GenderType.OTHER.name() : user.gender().name());
             statement.setString(8, AccountStatus.ACTIVE.name());
             statement.setString(9, UserRole.USER.name());
+            statement.setString(10, user.publicKey());
+            statement.setString(11, user.encryptedPrivateKey());
             int rows = statement.executeUpdate();
             if (rows == 0) {
                 throw new DataAccessException("Không tạo được tài khoản");
@@ -164,6 +166,33 @@ public class UserDaoImplement implements UserDao {
             return updatePasswordByUserId(connection, userId, passwordHash, mustChangePassword);
         } catch (SQLException e) {
             throw new DataAccessException("Không mở được kết nối để cập nhật mật khẩu", e);
+        }
+    }
+
+    @Override
+    public int updateUserKeys(int userId, String publicKey, String encryptedPrivateKey) {
+        String sql = "UPDATE users SET public_key = ?, encrypted_private_key = ? "
+                + "WHERE user_id = ? AND deleted_at IS NULL";
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, publicKey);
+            statement.setString(2, encryptedPrivateKey);
+            statement.setInt(3, userId);
+            return statement.executeUpdate();
+        } catch (SQLException e) {
+            throw new DataAccessException("Lỗi cập nhật khoá mã hoá của người dùng", e);
+        }
+    }
+
+    @Override
+    public int updateEncryptedPrivateKey(Connection connection, int userId, String encryptedPrivateKey) {
+        String sql = "UPDATE users SET encrypted_private_key = ? WHERE user_id = ? AND deleted_at IS NULL";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, encryptedPrivateKey);
+            statement.setInt(2, userId);
+            return statement.executeUpdate();
+        } catch (SQLException e) {
+            throw new DataAccessException("Lỗi cập nhật khoá riêng đã mã hoá", e);
         }
     }
 

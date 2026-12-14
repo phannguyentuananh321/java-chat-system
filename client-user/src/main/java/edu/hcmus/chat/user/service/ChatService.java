@@ -39,6 +39,19 @@ public interface ChatService {
      */
     List<MessageSearchHit> searchMessages(String query, Integer conversationId);
 
+    boolean renameGroup(int conversationId, String newName);
+
+    boolean addGroupMembers(int conversationId, List<Integer> newUserIds);
+
+    boolean setGroupMemberAdmin(int conversationId, int targetUserId, boolean admin);
+
+    boolean removeGroupMember(int conversationId, int targetUserId);
+
+    List<GroupMemberInfo> getGroupMembers(int conversationId);
+
+    record GroupMemberInfo(int userId, String username, String fullName, String memberRole) {
+    }
+
     record MessageSearchHit(
             int conversationId,
             String conversationName,
@@ -47,7 +60,16 @@ public interface ChatService {
             String senderName,
             String content,
             String timestamp,
-            boolean isMe
+            boolean isMe,
+            boolean encrypted,
+            int keyVersion,
+            String nonce
     ) {
+        public MessageSearchHit(int conversationId, String conversationName, long messageId,
+                                int senderId, String senderName, String content,
+                                String timestamp, boolean isMe) {
+            this(conversationId, conversationName, messageId, senderId, senderName,
+                    content, timestamp, isMe, false, 0, null);
+        }
     }
 }

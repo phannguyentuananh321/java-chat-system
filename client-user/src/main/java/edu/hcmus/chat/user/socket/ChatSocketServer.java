@@ -7,8 +7,13 @@ import edu.hcmus.chat.common.protocol.server.ApSession;
 import edu.hcmus.chat.common.protocol.server.ApDispatcher;
 import edu.hcmus.chat.common.protocol.server.ApServer;
 import edu.hcmus.chat.common.protocol.server.ApSession;
+import edu.hcmus.chat.common.model.AccountStatus;
+import edu.hcmus.chat.common.model.User;
 import edu.hcmus.chat.user.dao.ChatDao;
+import edu.hcmus.chat.user.dao.UserDao;
+import edu.hcmus.chat.user.dao.UserDaoImplement;
 import edu.hcmus.chat.user.service.ChatService;
+import org.mindrot.jbcrypt.BCrypt;
 import edu.hcmus.chat.user.ui.DummyUserData;
 
 import java.io.IOException;
@@ -29,7 +34,7 @@ public class ChatSocketServer implements AutoCloseable {
 
     public static final String EVENT_MESSAGE = "chat.message";
 
-    public record LoginBody(int userId) {
+    public record LoginBody(int userId, String username, String password) {
     }
 
     public record UserBody(int userId) {
@@ -38,13 +43,34 @@ public class ChatSocketServer implements AutoCloseable {
     public record HistoryBody(int conversationId, int userId) {
     }
 
-    public record SendBody(int conversationId, int senderId, String content) {
+    public record SendBody(int conversationId, int senderId, String content, int keyVersion, String nonce) {
     }
 
     public record DirectBody(int userAId, int userBId) {
     }
 
-    public record CreateGroupBody(String groupName, int creatorId, List<Integer> memberIds) {
+    public record CreateGroupBody(String groupName, int creatorId, List<Integer> memberIds,
+                                  java.util.Map<Integer, String> wrappedKeys) {
+    }
+
+    public record RenameGroupBody(int conversationId, int actorId, String newTitle) {
+    }
+
+    public record AddMembersBody(int conversationId, int actorId, List<Integer> newUserIds,
+                                 java.util.Map<Integer, String> wrappedKeys) {
+    }
+
+    public record SetAdminBody(int conversationId, int actorId, int targetUserId, boolean admin) {
+    }
+
+    public record RemoveMemberBody(int conversationId, int actorId, int targetUserId,
+                                   java.util.Map<Integer, String> wrappedKeys) {
+    }
+
+    public record MembersBody(int conversationId, int userId) {
+    }
+
+    public record MembersResponse(List<ChatDao.GroupMemberView> members) {
     }
 
     public record ClearHistoryBody(int conversationId, int userId) {
@@ -72,17 +98,36 @@ public class ChatSocketServer implements AutoCloseable {
     }
 
     private final ChatDao chatDao;
+    private final UserDao userDao;
     private final ApServer server;
 
     public ChatSocketServer(ChatDao chatDao) {
-        this(chatDao, 0);
+        this(chatDao, new UserDaoImplement(), 0);
     }
 
     public ChatSocketServer(ChatDao chatDao, int port) {
+        this(chatDao, new UserDaoImplement(), port);
+    }
+
+    public ChatSocketServer(ChatDao chatDao, UserDao userDao, int port) {
         this.chatDao = Objects.requireNonNull(chatDao, "chatDao");
+        this.userDao = Objects.requireNonNull(userDao, "userDao");
         ApDispatcher dispatcher = new ApDispatcher();
         dispatcher.send("/chat/login", LoginBody.class, (ctx, body) -> {
-            ctx.session().set("userId", body.userId());
+            // Xác minh phía server bằng chính DB: tra tài khoản theo username,
+            // đối chiếu BCrypt và trạng thái ACTIVE. userId trong body chỉ là
+            // lời khai của client để đối chiếu, identity bind vào kết nối là
+            // userId của bản ghi đã xác minh chứ không phải giá trị tự khai.
+            String username = body.username() == null ? "" : body.username().trim();
+            User user = userDao.findByUsername(username)
+                    .orElseThrow(() -> ApException.unauthorized("Thông tin đăng nhập không hợp lệ"));
+            if (user.userId() != body.userId()
+                    || user.accountStatus() != AccountStatus.ACTIVE
+                    || body.password() == null
+                    || !BCrypt.checkpw(body.password(), user.passwordHash())) {
+                throw ApException.unauthorized("Thông tin đăng nhập không hợp lệ");
+            }
+            ctx.session().set("userId", user.userId());
             return null;
         });
         dispatcher.send("/chat/conversations", UserBody.class, (ctx, body) -> {
@@ -95,7 +140,10 @@ public class ChatSocketServer implements AutoCloseable {
         });
         dispatcher.send("/chat/send", SendBody.class, (ctx, body) -> {
             int senderId = requireBoundUser(ctx, body.senderId());
-            boolean inserted = chatDao.insertMessage(body.conversationId(), senderId, body.content());
+            boolean inserted = body.keyVersion() > 0
+                    ? chatDao.insertEncryptedMessage(body.conversationId(), senderId, body.content(),
+                            body.keyVersion(), body.nonce())
+                    : chatDao.insertMessage(body.conversationId(), senderId, body.content());
             if (inserted) {
                 broadcastNewMessage(body.conversationId(), senderId);
             }
@@ -108,7 +156,33 @@ public class ChatSocketServer implements AutoCloseable {
         });
         dispatcher.send("/chat/createGroup", CreateGroupBody.class, (ctx, body) -> {
             requireBoundUser(ctx, body.creatorId());
+            if (body.wrappedKeys() != null && !body.wrappedKeys().isEmpty()) {
+                return chatDao.createEncryptedGroupConversation(
+                        body.groupName(), body.creatorId(), body.memberIds(), body.wrappedKeys());
+            }
             return chatDao.createGroupConversation(body.groupName(), body.creatorId(), body.memberIds());
+        });
+        dispatcher.send("/chat/renameGroup", RenameGroupBody.class, (ctx, body) -> {
+            requireBoundUser(ctx, body.actorId());
+            return chatDao.renameGroup(body.conversationId(), body.actorId(), body.newTitle());
+        });
+        dispatcher.send("/chat/addMembers", AddMembersBody.class, (ctx, body) -> {
+            requireBoundUser(ctx, body.actorId());
+            return chatDao.addGroupMembers(body.conversationId(), body.actorId(), body.newUserIds(),
+                    body.wrappedKeys() == null ? java.util.Map.of() : body.wrappedKeys());
+        });
+        dispatcher.send("/chat/setAdmin", SetAdminBody.class, (ctx, body) -> {
+            requireBoundUser(ctx, body.actorId());
+            return chatDao.setGroupMemberAdmin(body.conversationId(), body.actorId(), body.targetUserId(), body.admin());
+        });
+        dispatcher.send("/chat/removeMember", RemoveMemberBody.class, (ctx, body) -> {
+            requireBoundUser(ctx, body.actorId());
+            return chatDao.removeGroupMember(body.conversationId(), body.actorId(), body.targetUserId(),
+                    body.wrappedKeys() == null ? java.util.Map.of() : body.wrappedKeys());
+        });
+        dispatcher.send("/chat/members", MembersBody.class, (ctx, body) -> {
+            requireBoundUser(ctx, body.userId());
+            return new MembersResponse(chatDao.findGroupMembers(body.conversationId()));
         });
         dispatcher.send("/chat/clearHistory", ClearHistoryBody.class, (ctx, body) -> {
             requireBoundUser(ctx, body.userId());

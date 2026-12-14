@@ -4,6 +4,7 @@ import edu.hcmus.chat.common.ui.Theme;
 import edu.hcmus.chat.user.auth.AuthFrame;
 import edu.hcmus.chat.user.service.AuthService;
 import edu.hcmus.chat.user.service.LogoutResult;
+import edu.hcmus.chat.user.service.SocketChatService;
 import edu.hcmus.chat.user.service.UserServiceFactory;
 import edu.hcmus.chat.user.session.SessionContext;
 import edu.hcmus.chat.user.session.SessionMonitor;
@@ -153,6 +154,9 @@ public class UserMain {
         }
 
         sessionMonitor.stop();
+        if (UserServiceFactory.getChatService() instanceof SocketChatService socketChatService) {
+            socketChatService.clearConnectionPassword();
+        }
         setMenuEnabled(mainFrame.getJMenuBar(), false);
         mainFrame.setTitle("Hệ thống Chat HCMUS - Đang đăng xuất...");
         long logoutSessionId = SessionContext.currentSessionId();

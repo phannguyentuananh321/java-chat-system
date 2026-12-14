@@ -302,5 +302,59 @@ class FriendChatPhase1Test {
             return List.of();
         }
 
+        @Override
+        public boolean renameGroup(int conversationId, int actorId, String newTitle) {
+            return true;
+        }
+
+        @Override
+        public boolean addGroupMembers(int conversationId, int actorId, List<Integer> newUserIds,
+                                       java.util.Map<Integer, String> wrappedKeysForNewVersion) {
+            return true;
+        }
+
+        @Override
+        public boolean setGroupMemberAdmin(int conversationId, int actorId, int targetUserId, boolean admin) {
+            return true;
+        }
+
+        @Override
+        public boolean removeGroupMember(int conversationId, int actorId, int targetUserId,
+                                         java.util.Map<Integer, String> wrappedKeysForNewVersion) {
+            return true;
+        }
+
+        @Override
+        public List<GroupMemberView> findGroupMembers(int conversationId) {
+            return List.of();
+        }
+
+        @Override
+        public EncryptionInfo findEncryptionInfo(int conversationId) {
+            return new EncryptionInfo(false, 0);
+        }
+
+        @Override
+        public String findPublicKeyByUserId(int userId) {
+            return null;
+        }
+
+        @Override
+        public String findWrappedGroupKey(int conversationId, int userId, int keyVersion) {
+            return null;
+        }
+
+        @Override
+        public boolean insertEncryptedMessage(int conversationId, int senderId, String ciphertextBase64,
+                                              int keyVersion, String nonceBase64) {
+            return true;
+        }
+
+        @Override
+        public boolean createEncryptedGroupConversation(String groupName, int creatorId, List<Integer> memberIds,
+                                                        java.util.Map<Integer, String> wrappedKeyByUserId) {
+            return true;
+        }
+
     }
 }

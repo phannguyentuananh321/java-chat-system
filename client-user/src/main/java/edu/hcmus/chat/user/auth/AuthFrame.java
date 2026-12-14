@@ -3,6 +3,7 @@ package edu.hcmus.chat.user.auth;
 import edu.hcmus.chat.common.model.GenderType;
 import edu.hcmus.chat.common.ui.Theme;
 import edu.hcmus.chat.user.service.AuthService;
+import edu.hcmus.chat.user.service.SocketChatService;
 import edu.hcmus.chat.user.service.UserServiceFactory;
 import edu.hcmus.chat.user.session.SessionContext;
 import edu.hcmus.chat.user.ui.AsyncUi;
@@ -357,6 +358,11 @@ public class AuthFrame extends JFrame {
                             showResultMessage(CARD_LOGIN,
                                     "Tên đăng nhập hoặc mật khẩu không hợp lệ!", "Lỗi", JOptionPane.ERROR_MESSAGE);
                             return;
+                        }
+                        // Cấp mật khẩu của lần đăng nhập này để kết nối socket
+                        // xác thực được phía server; bị xoá khi đăng xuất.
+                        if (UserServiceFactory.getChatService() instanceof SocketChatService socketChatService) {
+                            socketChatService.setConnectionPassword(password.toCharArray());
                         }
                         handleLoginSuccess(createdSessionId.get());
                     },

@@ -39,6 +39,7 @@ public class ChatMainPanel extends JPanel {
     private final FriendService friendService = UserServiceFactory.getFriendService();
 
     private JButton reportSpamButton;
+    private JButton groupManageButton;
     private JButton selectToggleButton;
     private JButton deleteSelectedButton;
 
@@ -226,8 +227,12 @@ public class ChatMainPanel extends JPanel {
         deleteSelectedButton = Theme.createSecondaryButton("Xóa đã chọn");
         deleteSelectedButton.setEnabled(false);
         deleteSelectedButton.addActionListener(e -> handleDeleteSelectedMessages());
+        groupManageButton = Theme.createSecondaryButton("Quản lý nhóm");
+        groupManageButton.addActionListener(e -> openGroupManage());
+        groupManageButton.setVisible(false);
         headerActions.add(selectToggleButton);
         headerActions.add(deleteSelectedButton);
+        headerActions.add(groupManageButton);
         headerActions.add(reportSpamButton);
         chatHeader.add(headerActions, BorderLayout.EAST);
 
@@ -370,6 +375,9 @@ public class ChatMainPanel extends JPanel {
             reportSpamButton.setVisible(directChat);
             reportSpamButton.setEnabled(directChat);
             reportSpamButton.setText("Báo cáo spam");
+        }
+        if (groupManageButton != null) {
+            groupManageButton.setVisible(contact.isGroup());
         }
 
         // Tải danh sách bong bóng tin nhắn riêng cho cuộc trò chuyện này
@@ -593,6 +601,19 @@ public class ChatMainPanel extends JPanel {
                         bubble.getX(), bubble.getY(), bubble.getWidth(), bubble.getHeight()));
             }
         });
+    }
+
+    private void openGroupManage() {
+        DummyContact contact = currentActiveContact;
+        if (contact == null || !contact.isGroup()) {
+            return;
+        }
+        Frame owner = (Frame) SwingUtilities.getWindowAncestor(this);
+        GroupManageDialog dialog = new GroupManageDialog(
+                owner, contact.conversationId(), contact.name(), chatService, friendService);
+        dialog.setVisible(true);
+        loadConversations();
+        selectConversationById(contact.conversationId());
     }
 
     private void handleReportSpam() {

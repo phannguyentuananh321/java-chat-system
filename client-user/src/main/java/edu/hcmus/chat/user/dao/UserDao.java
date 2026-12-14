@@ -61,4 +61,10 @@ public interface UserDao {
     int updatePasswordByUserId(Connection connection, int userId, String passwordHash, boolean mustChangePassword);
 
     int updatePasswordByUserId(int userId, String passwordHash, boolean mustChangePassword);
+
+    /** Ghi cặp khoá mã hoá (public key + private key đã mã hoá bằng mật khẩu) cho một tài khoản. */
+    int updateUserKeys(int userId, String publicKey, String encryptedPrivateKey);
+
+    /** Chỉ ghi lại private key đã mã hoá trong transaction hiện tại (dùng khi đổi mật khẩu). */
+    int updateEncryptedPrivateKey(Connection connection, int userId, String encryptedPrivateKey);
 }

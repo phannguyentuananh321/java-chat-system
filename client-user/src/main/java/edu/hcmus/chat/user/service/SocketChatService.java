@@ -4,6 +4,7 @@ import edu.hcmus.chat.common.protocol.ApException;
 import edu.hcmus.chat.common.protocol.client.ApClient;
 import edu.hcmus.chat.common.protocol.event.ApEventListener;
 import edu.hcmus.chat.common.protocol.event.ApEventListener;
+import edu.hcmus.chat.user.dao.ChatDaoImplement;
 import edu.hcmus.chat.user.session.SessionContext;
 import edu.hcmus.chat.user.socket.ChatSocketServer;
 import edu.hcmus.chat.user.ui.DummyUserData;
@@ -34,11 +35,15 @@ public class SocketChatService implements ChatService {
     private final String host;
     private final int port;
     private final ChatService fallback;
+    // Chỉ dùng để tra cứu metadata khoá/phần bọc khoá phía client; nội dung
+    // tin nhắn mã hoá vẫn đi qua socket, máy chủ không thấy plaintext.
+    private final EncryptedMessageSupport encryptionSupport = new EncryptedMessageSupport(new ChatDaoImplement());
 
     private ApClient client;
     private ApEventListener eventListener;
     private volatile int boundUserId = -1;
     private volatile Consumer<Integer> onMessageReceived = conversationId -> { };
+    private volatile char[] connectionPassword;
 
     public SocketChatService() {
         this(resolveHost(), resolvePort(), new ChatServiceImplement());
@@ -67,6 +72,27 @@ public class SocketChatService implements ChatService {
         }
     }
 
+    /**
+     * Cấp mật khẩu của lần đăng nhập hiện tại để xác thực kết nối socket với
+     * máy chủ (máy chủ tự đối chiếu BCrypt phía server). Chỉ giữ trong bộ
+     * nhớ của tiến trình, bị xoá khi {@link #clearConnectionPassword()}.
+     * Chưa cấp mật khẩu thì không kết nối socket (rơi về bản JDBC trực tiếp).
+     */
+    public synchronized void setConnectionPassword(char[] password) {
+        if (connectionPassword != null) {
+            java.util.Arrays.fill(connectionPassword, '\0');
+        }
+        connectionPassword = password == null ? null : password.clone();
+    }
+
+    public synchronized void clearConnectionPassword() {
+        if (connectionPassword != null) {
+            java.util.Arrays.fill(connectionPassword, '\0');
+            connectionPassword = null;
+        }
+        closeQuietlyLocked();
+    }
+
     /** Đăng ký nhận thông báo có tin nhắn mới (chạy trên luồng event, UI phải tự chuyển sang EDT). */
     public void setOnMessageReceived(Consumer<Integer> listener) {
         this.onMessageReceived = listener == null ? conversationId -> { } : listener;
@@ -92,10 +118,16 @@ public class SocketChatService implements ChatService {
         if (client != null && !client.isClosed() && boundUserId == currentUserId) {
             return true;
         }
+        if (connectionPassword == null || connectionPassword.length == 0) {
+            return false;
+        }
         closeQuietlyLocked();
         try {
             client = ApClient.connect(host, port);
-            client.send("/chat/login", Map.of("userId", currentUserId), Void.class);
+            client.send("/chat/login", Map.of(
+                    "userId", currentUserId,
+                    "username", SessionContext.currentUsername(),
+                    "password", new String(connectionPassword)), Void.class);
             boundUserId = currentUserId;
             eventListener = new ApEventListener();
             eventListener.on(ChatSocketServer.EVENT_MESSAGE, ChatSocketServer.MessageReceivedEvent.class,
@@ -159,7 +191,8 @@ public class SocketChatService implements ChatService {
                 var response = client.send("/chat/history",
                         Map.of("conversationId", conversationId, "userId", userId),
                         ChatSocketServer.MessagesResponse.class);
-                return response == null || response.messages() == null ? fallback.getMessages(conversationId) : response.messages();
+                return response == null || response.messages() == null ? fallback.getMessages(conversationId)
+                        : encryptionSupport.decryptForDisplay(userId, conversationId, response.messages());
             } catch (Exception e) {
                 logSocketFailure("tải lịch sử hội thoại", e);
                 closeQuietlyLocked();
@@ -176,9 +209,24 @@ public class SocketChatService implements ChatService {
         }
         if (ensureConnected(userId)) {
             try {
-                client.send("/chat/send",
-                        Map.of("conversationId", conversationId, "senderId", userId, "content", content.trim()),
-                        Boolean.class);
+                if (encryptionSupport.isEncrypted(conversationId)) {
+                    var outbound = encryptionSupport.prepareOutbound(userId, conversationId, content.trim());
+                    if (outbound == null) {
+                        LOGGER.warning("Không mã hoá được tin nhắn cho hội thoại " + conversationId
+                                + " (thiếu khoá nhóm), không gửi plaintext thay thế");
+                        return;
+                    }
+                    client.send("/chat/send",
+                            Map.of("conversationId", conversationId, "senderId", userId,
+                                    "content", outbound.payload().ciphertextBase64(),
+                                    "keyVersion", outbound.keyVersion(),
+                                    "nonce", outbound.payload().nonceBase64()),
+                            Boolean.class);
+                } else {
+                    client.send("/chat/send",
+                            Map.of("conversationId", conversationId, "senderId", userId, "content", content.trim()),
+                            Boolean.class);
+                }
                 return;
             } catch (Exception e) {
                 logSocketFailure("gửi tin nhắn qua socket", e);
@@ -193,9 +241,24 @@ public class SocketChatService implements ChatService {
         int userId = requireCurrentUserId();
         if (ensureConnected(userId)) {
             try {
-                Boolean created = client.send("/chat/createGroup",
-                        Map.of("groupName", groupName, "creatorId", userId, "memberIds", memberIds),
-                        Boolean.class);
+                java.util.LinkedHashSet<Integer> allMembers = new java.util.LinkedHashSet<>();
+                allMembers.add(userId);
+                if (memberIds != null) {
+                    for (Integer id : memberIds) {
+                        if (id != null) {
+                            allMembers.add(id);
+                        }
+                    }
+                }
+                var wrappedKeys = encryptionSupport.planWrappedKeys(allMembers);
+                Map<String, Object> body = new java.util.HashMap<>();
+                body.put("groupName", groupName);
+                body.put("creatorId", userId);
+                body.put("memberIds", memberIds);
+                if (wrappedKeys != null) {
+                    body.put("wrappedKeys", wrappedKeys);
+                }
+                Boolean created = client.send("/chat/createGroup", body, Boolean.class);
                 return Boolean.TRUE.equals(created);
             } catch (Exception e) {
                 logSocketFailure("tạo nhóm qua socket", e);
@@ -273,7 +336,7 @@ public class SocketChatService implements ChatService {
                         ChatSocketServer.SearchResponse.class);
                 if (response != null && response.hits() != null) {
                     // Máy chủ diễn giải conversationId = 0 là tìm toàn cục.
-                    return response.hits();
+                    return encryptionSupport.decryptHits(userId, response.hits());
                 }
             } catch (Exception e) {
                 logSocketFailure("tìm kiếm tin nhắn qua socket", e);
@@ -281,6 +344,134 @@ public class SocketChatService implements ChatService {
             }
         }
         return fallback.searchMessages(query, conversationId);
+    }
+
+    public record MembersResponse(List<GroupMemberInfo> members) {
+    }
+
+    @Override
+    public boolean renameGroup(int conversationId, String newName) {
+        int userId = requireCurrentUserId();
+        if (newName == null || newName.trim().isEmpty() || newName.trim().length() > 100) {
+            return false;
+        }
+        if (ensureConnected(userId)) {
+            try {
+                Boolean renamed = client.send("/chat/renameGroup",
+                        Map.of("conversationId", conversationId, "actorId", userId, "newTitle", newName.trim()),
+                        Boolean.class);
+                return Boolean.TRUE.equals(renamed);
+            } catch (Exception e) {
+                logSocketFailure("đổi tên nhóm qua socket", e);
+                closeQuietlyLocked();
+            }
+        }
+        return fallback.renameGroup(conversationId, newName);
+    }
+
+    @Override
+    public boolean addGroupMembers(int conversationId, List<Integer> newUserIds) {
+        int userId = requireCurrentUserId();
+        if (newUserIds == null || newUserIds.isEmpty()) {
+            return false;
+        }
+        Map<Integer, String> wrappedKeys = rotationPlanForAdd(conversationId, newUserIds);
+        if (wrappedKeys == null) {
+            return false;
+        }
+        if (ensureConnected(userId)) {
+            try {
+                Boolean added = client.send("/chat/addMembers",
+                        Map.of("conversationId", conversationId, "actorId", userId,
+                                "newUserIds", newUserIds, "wrappedKeys", wrappedKeys),
+                        Boolean.class);
+                return Boolean.TRUE.equals(added);
+            } catch (Exception e) {
+                logSocketFailure("thêm thành viên qua socket", e);
+                closeQuietlyLocked();
+            }
+        }
+        return fallback.addGroupMembers(conversationId, newUserIds);
+    }
+
+    @Override
+    public boolean setGroupMemberAdmin(int conversationId, int targetUserId, boolean admin) {
+        int userId = requireCurrentUserId();
+        if (ensureConnected(userId)) {
+            try {
+                Boolean updated = client.send("/chat/setAdmin",
+                        Map.of("conversationId", conversationId, "actorId", userId,
+                                "targetUserId", targetUserId, "admin", admin),
+                        Boolean.class);
+                return Boolean.TRUE.equals(updated);
+            } catch (Exception e) {
+                logSocketFailure("gán quyền admin qua socket", e);
+                closeQuietlyLocked();
+            }
+        }
+        return fallback.setGroupMemberAdmin(conversationId, targetUserId, admin);
+    }
+
+    @Override
+    public boolean removeGroupMember(int conversationId, int targetUserId) {
+        int userId = requireCurrentUserId();
+        Map<Integer, String> wrappedKeys = rotationPlanForRemove(conversationId, targetUserId);
+        if (wrappedKeys == null) {
+            return false;
+        }
+        if (ensureConnected(userId)) {
+            try {
+                Boolean removed = client.send("/chat/removeMember",
+                        Map.of("conversationId", conversationId, "actorId", userId,
+                                "targetUserId", targetUserId, "wrappedKeys", wrappedKeys),
+                        Boolean.class);
+                return Boolean.TRUE.equals(removed);
+            } catch (Exception e) {
+                logSocketFailure("xoá thành viên qua socket", e);
+                closeQuietlyLocked();
+            }
+        }
+        return fallback.removeGroupMember(conversationId, targetUserId);
+    }
+
+    @Override
+    public List<GroupMemberInfo> getGroupMembers(int conversationId) {
+        int userId = requireCurrentUserId();
+        if (ensureConnected(userId)) {
+            try {
+                var response = client.send("/chat/members",
+                        Map.of("conversationId", conversationId, "userId", userId),
+                        MembersResponse.class);
+                if (response != null && response.members() != null) {
+                    return response.members();
+                }
+            } catch (Exception e) {
+                logSocketFailure("tải thành viên nhóm qua socket", e);
+                closeQuietlyLocked();
+            }
+        }
+        return fallback.getGroupMembers(conversationId);
+    }
+
+    private Map<Integer, String> rotationPlanForAdd(int conversationId, List<Integer> newUserIds) {
+        if (!encryptionSupport.isEncrypted(conversationId)) {
+            return Map.of();
+        }
+        var activeAfter = new java.util.LinkedHashSet<>(
+                fallback.getGroupMembers(conversationId).stream().map(GroupMemberInfo::userId).toList());
+        activeAfter.addAll(newUserIds);
+        activeAfter.add(requireCurrentUserId());
+        return encryptionSupport.planWrappedKeysForActiveAfter(conversationId, activeAfter);
+    }
+
+    private Map<Integer, String> rotationPlanForRemove(int conversationId, int targetUserId) {
+        if (!encryptionSupport.isEncrypted(conversationId)) {
+            return Map.of();
+        }
+        var remaining = new java.util.LinkedHashSet<>(
+                fallback.getGroupMembers(conversationId).stream().map(GroupMemberInfo::userId).toList());
+        remaining.remove(targetUserId);
+        return encryptionSupport.planWrappedKeysForActiveAfter(conversationId, remaining);
     }
 
     private void logSocketFailure(String action, Exception e) {

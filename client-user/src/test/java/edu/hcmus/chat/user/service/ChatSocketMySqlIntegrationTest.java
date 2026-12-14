@@ -11,6 +11,7 @@ import edu.hcmus.chat.user.dao.UserDaoImplement;
 import edu.hcmus.chat.user.socket.ChatSocketServer;
 import edu.hcmus.chat.user.session.SessionContext;
 import org.junit.jupiter.api.AfterEach;
+import org.mindrot.jbcrypt.BCrypt;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,7 +21,9 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -40,6 +43,9 @@ class ChatSocketMySqlIntegrationTest {
 
     private final UserDao userDao = new UserDaoImplement();
 
+    private static final String TEST_PASSWORD = "password123";
+
+    private final Map<Integer, String> usernamesById = new HashMap<>();
     private final List<Integer> createdUserIds = new ArrayList<>();
     private final List<Integer> createdConversationIds = new ArrayList<>();
     private final List<SocketChatService> clients = new ArrayList<>();
@@ -117,11 +123,12 @@ class ChatSocketMySqlIntegrationTest {
 
         // Bob ngắt kết nối (offline); Alice gửi tiếp; Bob nối lại bằng client mới phải thấy tin cũ.
         bobClient.close();
-        SessionContext.signIn(aliceId, "alice_socket", 103L);
+        SessionContext.signIn(aliceId, usernamesById.get(aliceId), 103L);
         aliceClient.sendMessage(conversationId, "hello offline");
 
         SocketChatService bobReconnect = newClient();
-        SessionContext.signIn(bobId, "bob_socket", 104L);
+        SessionContext.signIn(bobId, usernamesById.get(bobId), 104L);
+        bobReconnect.setConnectionPassword(TEST_PASSWORD.toCharArray());
         assertTrue(bobReconnect.getMessages(conversationId).stream()
                 .anyMatch(m -> "hello offline".equals(m.content())),
                 "tin gửi lúc offline phải được giao khi Bob kết nối lại");
@@ -136,12 +143,14 @@ class ChatSocketMySqlIntegrationTest {
         return service;
     }
 
-    private static void clientAsAlice(SocketChatService service, int userId) {
-        SessionContext.signIn(userId, "alice_socket", 201L);
+    private void clientAsAlice(SocketChatService service, int userId) {
+        SessionContext.signIn(userId, usernamesById.get(userId), 201L);
+        service.setConnectionPassword(TEST_PASSWORD.toCharArray());
     }
 
-    private static void clientAsBob(SocketChatService service, int userId) {
-        SessionContext.signIn(userId, "bob_socket", 202L);
+    private void clientAsBob(SocketChatService service, int userId) {
+        SessionContext.signIn(userId, usernamesById.get(userId), 202L);
+        service.setConnectionPassword(TEST_PASSWORD.toCharArray());
     }
 
     private int createUser(String fullName) {
@@ -151,8 +160,9 @@ class ChatSocketMySqlIntegrationTest {
         String email = "itsock_" + suffix + "@example.com";
         userDao.insertUser(new User(0, username, fullName, email, "",
                         LocalDate.of(2000, 1, 1), GenderType.OTHER, AccountStatus.ACTIVE, UserRole.USER),
-                "$2a$04$integrationtesthash000000000000000000000000000000");
+                BCrypt.hashpw(TEST_PASSWORD, BCrypt.gensalt(4)));
         int userId = userDao.findByUsername(username).orElseThrow().userId();
+        usernamesById.put(userId, username);
         createdUserIds.add(userId);
         return userId;
     }

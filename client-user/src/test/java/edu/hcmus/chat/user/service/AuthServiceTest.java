@@ -923,6 +923,32 @@ class AuthServiceTest {
         public int updatePasswordByUserId(int userId, String passwordHash, boolean mustChangePassword) {
             return updatePasswordByUserId(null, userId, passwordHash, mustChangePassword);
         }
+
+        @Override
+        public int updateUserKeys(int userId, String publicKey, String encryptedPrivateKey) {
+            User user = store.usersById.get(userId);
+            if (user == null) {
+                return 0;
+            }
+            store.usersById.put(userId, new User(user.userId(), user.username(), user.passwordHash(),
+                    user.mustChangePassword(), user.fullName(), user.email(), user.address(),
+                    user.dateOfBirth(), user.gender(), user.accountStatus(), user.role(),
+                    publicKey, encryptedPrivateKey, user.createdAt(), user.updatedAt(), user.deletedAt()));
+            return 1;
+        }
+
+        @Override
+        public int updateEncryptedPrivateKey(Connection connection, int userId, String encryptedPrivateKey) {
+            User user = store.usersById.get(userId);
+            if (user == null) {
+                return 0;
+            }
+            store.usersById.put(userId, new User(user.userId(), user.username(), user.passwordHash(),
+                    user.mustChangePassword(), user.fullName(), user.email(), user.address(),
+                    user.dateOfBirth(), user.gender(), user.accountStatus(), user.role(),
+                    user.publicKey(), encryptedPrivateKey, user.createdAt(), user.updatedAt(), user.deletedAt()));
+            return 1;
+        }
     }
 
     private static final class FakeSessionDao implements SessionDao {

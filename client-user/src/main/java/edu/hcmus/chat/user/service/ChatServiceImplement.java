@@ -10,15 +10,21 @@ import java.util.List;
 import java.util.Objects;
 
 public class ChatServiceImplement implements ChatService {
+
+    private static final java.util.logging.Logger LOGGER =
+            java.util.logging.Logger.getLogger(ChatServiceImplement.class.getName());
+
     private static final int MAX_GROUP_NAME_LENGTH = 100;
     private final ChatDao chatDao;
+    private final EncryptedMessageSupport encryptionSupport;
 
     public ChatServiceImplement() {
         this(new ChatDaoImplement());
     }
 
-    ChatServiceImplement(ChatDao chatDao) {
+    public ChatServiceImplement(ChatDao chatDao) {
         this.chatDao = Objects.requireNonNull(chatDao, "chatDao");
+        this.encryptionSupport = new EncryptedMessageSupport(chatDao);
     }
 
     private int requireCurrentUserId() {
@@ -36,7 +42,9 @@ public class ChatServiceImplement implements ChatService {
 
     @Override
     public List<DummyMessage> getMessages(int conversationId) {
-        return chatDao.findMessagesByConversationId(conversationId, requireCurrentUserId());
+        int currentUserId = requireCurrentUserId();
+        var messages = chatDao.findMessagesByConversationId(conversationId, currentUserId);
+        return encryptionSupport.decryptForDisplay(currentUserId, conversationId, messages);
     }
 
     @Override
@@ -45,7 +53,19 @@ public class ChatServiceImplement implements ChatService {
         if (content == null || content.trim().isEmpty()) {
             return;
         }
-        chatDao.insertMessage(conversationId, currentUserId, content.trim());
+        String trimmed = content.trim();
+        if (encryptionSupport.isEncrypted(conversationId)) {
+            var outbound = encryptionSupport.prepareOutbound(currentUserId, conversationId, trimmed);
+            if (outbound == null) {
+                LOGGER.warning("Không mã hoá được tin nhắn cho hội thoại " + conversationId
+                        + " (thiếu khoá nhóm), không gửi plaintext thay thế");
+                return;
+            }
+            chatDao.insertEncryptedMessage(conversationId, currentUserId,
+                    outbound.payload().ciphertextBase64(), outbound.keyVersion(), outbound.payload().nonceBase64());
+            return;
+        }
+        chatDao.insertMessage(conversationId, currentUserId, trimmed);
     }
 
     @Override
@@ -68,6 +88,17 @@ public class ChatServiceImplement implements ChatService {
             return false;
         }
 
+        java.util.LinkedHashSet<Integer> allMembers = new java.util.LinkedHashSet<>();
+        allMembers.add(currentUserId);
+        for (Integer id : memberIds) {
+            if (id != null) {
+                allMembers.add(id);
+            }
+        }
+        var wrappedKeys = encryptionSupport.planWrappedKeys(allMembers);
+        if (wrappedKeys != null) {
+            return chatDao.createEncryptedGroupConversation(name, currentUserId, memberIds, wrappedKeys);
+        }
         return chatDao.createGroupConversation(name, currentUserId, memberIds);
     }
 
@@ -86,7 +117,68 @@ public class ChatServiceImplement implements ChatService {
         if (query == null || query.trim().isEmpty()) {
             return List.of();
         }
-        return chatDao.searchMessages(requireCurrentUserId(), query, conversationId);
+        int currentUserId = requireCurrentUserId();
+        var hits = chatDao.searchMessages(currentUserId, query, conversationId);
+        return encryptionSupport.decryptHits(currentUserId, hits);
+    }
+
+    @Override
+    public boolean renameGroup(int conversationId, String newName) {
+        int currentUserId = requireCurrentUserId();
+        if (newName == null || newName.trim().isEmpty() || newName.trim().length() > MAX_GROUP_NAME_LENGTH) {
+            return false;
+        }
+        return chatDao.renameGroup(conversationId, currentUserId, newName.trim());
+    }
+
+    @Override
+    public boolean addGroupMembers(int conversationId, List<Integer> newUserIds) {
+        int currentUserId = requireCurrentUserId();
+        if (newUserIds == null || newUserIds.isEmpty()) {
+            return false;
+        }
+        java.util.Map<Integer, String> wrappedKeys = java.util.Map.of();
+        if (encryptionSupport.isEncrypted(conversationId)) {
+            var activeAfterAdd = new java.util.LinkedHashSet<>(chatDao.findMemberUserIds(conversationId));
+            activeAfterAdd.addAll(newUserIds);
+            activeAfterAdd.remove(currentUserId);
+            activeAfterAdd.add(currentUserId);
+            wrappedKeys = encryptionSupport.planWrappedKeys(activeAfterAdd);
+            if (wrappedKeys == null) {
+                LOGGER.warning("Không xoay được khoá nhóm khi thêm thành viên vì có thành viên chưa có public key");
+                return false;
+            }
+        }
+        return chatDao.addGroupMembers(conversationId, currentUserId, newUserIds, wrappedKeys);
+    }
+
+    @Override
+    public boolean setGroupMemberAdmin(int conversationId, int targetUserId, boolean admin) {
+        return chatDao.setGroupMemberAdmin(conversationId, requireCurrentUserId(), targetUserId, admin);
+    }
+
+    @Override
+    public boolean removeGroupMember(int conversationId, int targetUserId) {
+        int currentUserId = requireCurrentUserId();
+        java.util.Map<Integer, String> wrappedKeys = java.util.Map.of();
+        if (encryptionSupport.isEncrypted(conversationId)) {
+            var remaining = new java.util.LinkedHashSet<>(chatDao.findMemberUserIds(conversationId));
+            remaining.remove(targetUserId);
+            wrappedKeys = encryptionSupport.planWrappedKeys(remaining);
+            if (wrappedKeys == null) {
+                LOGGER.warning("Không xoay được khoá nhóm khi xoá thành viên vì có thành viên chưa có public key");
+                return false;
+            }
+        }
+        return chatDao.removeGroupMember(conversationId, currentUserId, targetUserId, wrappedKeys);
+    }
+
+    @Override
+    public List<GroupMemberInfo> getGroupMembers(int conversationId) {
+        requireCurrentUserId();
+        return chatDao.findGroupMembers(conversationId).stream()
+                .map(view -> new GroupMemberInfo(view.userId(), view.username(), view.fullName(), view.memberRole()))
+                .toList();
     }
 
     @Override

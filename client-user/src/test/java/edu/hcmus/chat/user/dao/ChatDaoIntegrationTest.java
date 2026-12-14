@@ -4,7 +4,11 @@ import edu.hcmus.chat.common.model.AccountStatus;
 import edu.hcmus.chat.common.model.GenderType;
 import edu.hcmus.chat.common.model.User;
 import edu.hcmus.chat.common.model.UserRole;
+import edu.hcmus.chat.user.service.AuthServiceImplement;
 import edu.hcmus.chat.user.service.ChatService;
+import edu.hcmus.chat.user.service.ChatServiceImplement;
+import edu.hcmus.chat.user.service.EmailSender;
+import edu.hcmus.chat.user.session.SessionContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -44,6 +48,7 @@ class ChatDaoIntegrationTest {
 
     @AfterEach
     void tearDown() {
+        SessionContext.signOut();
         try (Connection connection = DatabaseConnection.getConnection()) {
             for (int conversationId : createdConversationIds) {
                 execute(connection, "DELETE FROM conversations WHERE conversation_id = ?", conversationId);
@@ -161,6 +166,133 @@ class ChatDaoIntegrationTest {
                 .filter(c -> c.conversationId() == conversationId)
                 .findFirst().orElseThrow().unreadCount();
         assertEquals(0, unreadForAlice, "tin của chính mình không tính chưa đọc");
+    }
+
+    @Test
+    void groupManagementEnforcesAdminRulesAndMembership() {
+        int alice = createUser("Alice");
+        int bob = createUser("Bob");
+        int carol = createUser("Carol");
+        int dave = createUser("Dave");
+        assertTrue(chatDao.createGroupConversation("Nhóm quản lý", alice, List.of(bob, carol)));
+        int groupId = chatDao.findConversationsByUserId(alice).stream()
+                .filter(c -> c.isGroup() && c.name().equals("Nhóm quản lý"))
+                .findFirst().orElseThrow().conversationId();
+        createdConversationIds.add(groupId);
+
+        assertTrue(chatDao.renameGroup(groupId, bob, "Tên mới bởi thành viên"),
+                "thành viên hiện tại đổi được tên nhóm");
+        assertFalse(chatDao.renameGroup(groupId, dave, "Tên bị hack"),
+                "người ngoài nhóm không đổi được tên");
+
+        assertTrue(chatDao.addGroupMembers(groupId, bob, List.of(dave), java.util.Map.of()),
+                "thành viên thêm được người mới vào nhóm");
+        assertFalse(chatDao.setGroupMemberAdmin(groupId, bob, dave, true),
+                "thành viên thường không gán được admin");
+        assertTrue(chatDao.setGroupMemberAdmin(groupId, alice, dave, true),
+                "admin gán được admin cho thành viên");
+
+        assertTrue(chatDao.removeGroupMember(groupId, dave, bob, java.util.Map.of()),
+                "admin (Dave vừa được gán) xoá được thành viên");
+        assertFalse(chatDao.removeGroupMember(groupId, carol, dave, java.util.Map.of()),
+                "thành viên thường không xoá được thành viên khác");
+        assertFalse(chatDao.insertMessage(groupId, bob, "tin từ người đã bị xoá"),
+                "thành viên đã bị xoá không gửi tin được nữa");
+
+        var members = chatDao.findGroupMembers(groupId);
+        assertFalse(members.stream().anyMatch(m -> m.userId() == bob));
+        assertTrue(members.stream().anyMatch(m -> m.userId() == dave && m.memberRole().equals("ADMIN")));
+    }
+
+    @Test
+    void encryptedGroupHidesPlaintextInDatabaseAndRotatedOutMemberCannotReadNewMessages() throws Exception {
+        EmailSender noOpSender = (email, temporaryPassword) -> { };
+        AuthServiceImplement authService = new AuthServiceImplement(
+                userDao, new SessionDaoImplement(), new PasswordResetRequestDaoImplement(),
+                new JdbcTransactionManager(), noOpSender, java.time.Clock.systemUTC());
+        int aliceId = registerWithKeys(authService, "Enc Alice");
+        int bobId = registerWithKeys(authService, "Enc Bob");
+        ChatServiceImplement chatService = new ChatServiceImplement(chatDao);
+
+        assertTrue(authService.login(usernameById(aliceId), "password123"));
+        assertTrue(chatService.createGroup("Nhóm mã hoá", List.of(bobId)));
+        int groupId = chatDao.findConversationsByUserId(aliceId).stream()
+                .filter(c -> c.isGroup() && c.name().equals("Nhóm mã hoá"))
+                .findFirst().orElseThrow().conversationId();
+        createdConversationIds.add(groupId);
+        assertTrue(chatDao.findEncryptionInfo(groupId).encrypted(),
+                "nhóm mới phải được mã hoá khi mọi thành viên đều có public key");
+
+        chatService.sendMessage(groupId, "hello encrypted world");
+        var rawContentsAfterFirst = rawMessageContents(groupId);
+        assertEquals(1, rawContentsAfterFirst.size());
+        assertFalse(rawContentsAfterFirst.get(0).contains("hello encrypted world"),
+                "DB không được chứa plaintext của tin nhắn nhóm đã mã hoá");
+
+        assertTrue(authService.login(usernameById(bobId), "password123"));
+        assertTrue(chatService.getMessages(groupId).stream()
+                        .anyMatch(m -> "hello encrypted world".equals(m.content())),
+                "Bob đăng nhập và giải mã được tin nhắn nhóm");
+
+        SessionContext.signIn(aliceId, usernameById(aliceId), 555L);
+        assertTrue(chatService.removeGroupMember(groupId, bobId),
+                "Alice (admin) xoá Bob khỏi nhóm kèm xoay khoá");
+        chatService.sendMessage(groupId, "after rotation secret");
+
+        var rawContentsAfterRotation = rawMessageContents(groupId);
+        assertTrue(rawContentsAfterRotation.stream().noneMatch(c -> c.contains("after rotation secret")));
+
+        SessionContext.signIn(bobId, usernameById(bobId), 556L);
+        var bobView = chatService.getMessages(groupId);
+        assertTrue(bobView.stream().anyMatch(m -> "hello encrypted world".equals(m.content())),
+                "Bob vẫn đọc được tin cũ trước khi bị xoá (khoá cũ đã có)");
+        assertTrue(bobView.stream().anyMatch(m -> "[Tin nhắn đã mã hoá]".equals(m.content())),
+                "tin mới sau xoay khoá phải không đọc được với Bob đã bị xoá");
+        assertFalse(chatService.removeGroupMember(groupId, aliceId),
+                "Bob không còn là admin/thành viên nên không xoá được ai nữa");
+    }
+
+    private int registerWithKeys(AuthServiceImplement authService, String fullName) {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 10)
+                + (counter++);
+        String username = "itenc_" + suffix;
+        String email = "itenc_" + suffix + "@example.com";
+        assertTrue(authService.register(username, "password123", fullName, email, "",
+                LocalDate.of(2000, 1, 1), GenderType.OTHER));
+        int userId = userDao.findByUsername(username).orElseThrow().userId();
+        createdUserIds.add(userId);
+        return userId;
+    }
+
+    private String usernameById(int userId) {
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT username FROM users WHERE user_id = ?")) {
+            statement.setInt(1, userId);
+            try (var rs = statement.executeQuery()) {
+                rs.next();
+                return rs.getString(1);
+            }
+        } catch (SQLException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private List<String> rawMessageContents(int conversationId) {
+        List<String> contents = new ArrayList<>();
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT content FROM messages WHERE conversation_id = ? ORDER BY message_id")) {
+            statement.setInt(1, conversationId);
+            try (var rs = statement.executeQuery()) {
+                while (rs.next()) {
+                    contents.add(rs.getString(1));
+                }
+            }
+        } catch (SQLException e) {
+            throw new AssertionError(e);
+        }
+        return contents;
     }
 
     // ---------------------------------------------------------------- helpers

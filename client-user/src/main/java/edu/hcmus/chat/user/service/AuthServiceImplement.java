@@ -15,7 +15,9 @@ import edu.hcmus.chat.user.dao.SessionDaoImplement;
 import edu.hcmus.chat.user.dao.TransactionManager;
 import edu.hcmus.chat.user.dao.UserDao;
 import edu.hcmus.chat.user.dao.UserDaoImplement;
+import edu.hcmus.chat.user.security.GroupCrypto;
 import edu.hcmus.chat.user.security.RandomPasswordGenerator;
+import edu.hcmus.chat.user.security.UserKeyHolder;
 import edu.hcmus.chat.user.session.SessionContext;
 import edu.hcmus.chat.user.validation.InputValidator;
 import edu.hcmus.chat.user.validation.PasswordPolicy;
@@ -23,6 +25,7 @@ import edu.hcmus.chat.user.session.SessionPolicy;
 import edu.hcmus.chat.user.session.SessionValidationResult;
 import org.mindrot.jbcrypt.BCrypt;
 
+import java.security.GeneralSecurityException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -90,9 +93,38 @@ public class AuthServiceImplement implements AuthService {
 
             long sessionId = sessionDao.createSession(user.userId(), clock.instant());
             SessionContext.signIn(user.userId(), user.username(), sessionId);
+            unlockPrivateKeyFor(user, password);
             return true;
         } catch (IllegalArgumentException | DataAccessException e) {
             return false;
+        }
+    }
+
+    /**
+     * Nạp khoá riêng đã giải mã vào bộ nhớ sau đăng nhập thành công. Tài khoản
+     * cũ chưa có cặp khoá (hoặc mật khẩu vừa bị đặt lại qua email khiến khoá cũ
+     * không mở được nữa) sẽ được sinh cặp khoá mới và lưu lại; lịch sử nhóm đã
+     * mã hoá bằng khoá cũ khi đó không đọc được nữa — giới hạn cố hữu của E2EE
+     * không có khôi phục khoá, không ảnh hưởng đăng nhập/chat thường.
+     */
+    private void unlockPrivateKeyFor(User user, String password) {
+        try {
+            String encrypted = user.encryptedPrivateKey();
+            if (encrypted != null && !encrypted.isBlank()) {
+                try {
+                    UserKeyHolder.putPrivateKey(user.userId(), GroupCrypto.unlockPrivateKey(encrypted, password));
+                    return;
+                } catch (GeneralSecurityException unlockFailed) {
+                    LOGGER.log(Level.WARNING,
+                            "Không giải mã được khoá riêng (mật khẩu có thể vừa bị đặt lại); tạo cặp khoá mới", unlockFailed);
+                }
+            }
+            GroupCrypto.UserKeyPair keyPair = GroupCrypto.generateUserKeyPair(password);
+            userDao.updateUserKeys(user.userId(), keyPair.publicKeyBase64(), keyPair.encryptedPrivateKeyBase64());
+            UserKeyHolder.putPrivateKey(user.userId(),
+                    GroupCrypto.unlockPrivateKey(keyPair.encryptedPrivateKeyBase64(), password));
+        } catch (Exception e) {
+            LOGGER.log(Level.WARNING, "Không nạp được khoá riêng cho người dùng " + user.userId(), e);
         }
     }
 
@@ -107,16 +139,31 @@ public class AuthServiceImplement implements AuthService {
             return false;
         }
 
+        GroupCrypto.UserKeyPair keyPair;
+        try {
+            keyPair = GroupCrypto.generateUserKeyPair(password);
+        } catch (GeneralSecurityException e) {
+            LOGGER.log(Level.WARNING, "Không tạo được cặp khoá mã hoá khi đăng ký", e);
+            return false;
+        }
+
         User newUser = new User(
                 0,
                 username.trim(),
+                "",
+                false,
                 fullName.trim(),
                 email.trim(),
                 address != null ? address.trim() : "",
                 dateOfBirth,
                 gender != null ? gender : GenderType.OTHER,
                 AccountStatus.ACTIVE,
-                UserRole.USER
+                UserRole.USER,
+                keyPair.publicKeyBase64(),
+                keyPair.encryptedPrivateKeyBase64(),
+                null,
+                null,
+                null
         );
 
         String passwordHash = BCrypt.hashpw(password, BCrypt.gensalt(BCRYPT_ROUNDS));
@@ -298,6 +345,21 @@ public class AuthServiceImplement implements AuthService {
                     throw new DataAccessException("Không cập nhật được mật khẩu, huỷ transaction");
                 }
 
+                // Mã hoá lại khoá riêng bằng mật khẩu mới trong cùng transaction
+                // để lần đăng nhập sau vẫn mở được khoá; lỗi ở bước này rollback
+                // cả việc đổi mật khẩu thay vì để khoá riêng bị khoá theo mật khẩu cũ.
+                var privateKey = UserKeyHolder.getPrivateKey(user.userId());
+                if (privateKey != null && user.encryptedPrivateKey() != null && !user.encryptedPrivateKey().isBlank()) {
+                    try {
+                        String reEncrypted = GroupCrypto.encryptPrivateKey(privateKey, newPassword);
+                        if (userDao.updateEncryptedPrivateKey(connection, user.userId(), reEncrypted) != 1) {
+                            throw new DataAccessException("Không mã hoá lại được khoá riêng, huỷ transaction");
+                        }
+                    } catch (GeneralSecurityException e) {
+                        throw new DataAccessException("Không mã hoá lại được khoá riêng, huỷ transaction", e);
+                    }
+                }
+
                 sessionDao.closeOtherSessions(connection, user.userId(), currentSessionId, now);
                 return true;
             });
@@ -309,7 +371,11 @@ public class AuthServiceImplement implements AuthService {
     @Override
     public LogoutResult logout() {
         long sessionId = SessionContext.currentSessionId();
+        Integer userId = SessionContext.currentUserId();
         SessionContext.signOut();
+        if (userId != null) {
+            UserKeyHolder.clearUser(userId);
+        }
         if (sessionId <= 0) {
             return LogoutResult.SUCCESS;
         }
@@ -321,7 +387,11 @@ public class AuthServiceImplement implements AuthService {
         // Chỉ xoá trạng thái cục bộ nếu phiên cần đóng vẫn là phiên hiện tại.
         // Tránh trường hợp tác vụ thu hồi chạy nền kết thúc muộn và đăng xuất
         // nhầm một phiên mới vừa đăng nhập.
-        SessionContext.signOutIfCurrent(sessionId);
+        Integer userId = SessionContext.currentUserId();
+        boolean signedOut = SessionContext.signOutIfCurrent(sessionId);
+        if (signedOut && userId != null) {
+            UserKeyHolder.clearUser(userId);
+        }
         if (sessionId <= 0) {
             return LogoutResult.SUCCESS;
         }

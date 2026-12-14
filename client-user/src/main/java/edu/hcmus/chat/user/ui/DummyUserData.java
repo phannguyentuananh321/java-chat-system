@@ -25,8 +25,16 @@ public final class DummyUserData {
             String senderName,
             String content,
             String timestamp,
-            boolean isMe
-    ) {}
+            boolean isMe,
+            boolean encrypted,
+            int keyVersion,
+            String nonce
+    ) {
+        public DummyMessage(long messageId, int senderId, String senderName,
+                            String content, String timestamp, boolean isMe) {
+            this(messageId, senderId, senderName, content, timestamp, isMe, false, 0, null);
+        }
+    }
 
     public record DummyFriend(
             int userId,

@@ -256,6 +256,16 @@ class UserProfileServiceTest {
         public int updatePasswordByUserId(int userId, String passwordHash, boolean mustChangePassword) {
             throw new UnsupportedOperationException();
         }
+
+        @Override
+        public int updateUserKeys(int userId, String publicKey, String encryptedPrivateKey) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int updateEncryptedPrivateKey(Connection connection, int userId, String encryptedPrivateKey) {
+            throw new UnsupportedOperationException();
+        }
     }
 
     private static final class FakeTransactionManager implements TransactionManager {
