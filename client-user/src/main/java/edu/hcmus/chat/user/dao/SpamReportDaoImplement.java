@@ -50,7 +50,21 @@ public class SpamReportDaoImplement implements SpamReportDao {
             stmt.setInt(2, reportedUserId);
             stmt.setInt(3, reporterId);
             stmt.setInt(4, reportedUserId);
-            return stmt.executeUpdate() > 0;
+            if (stmt.executeUpdate() > 0) {
+                return true;
+            }
+            // Already an OPEN report for this pair: reporting again is an
+            // idempotent success (the report is already in the queue), not
+            // a failure the user should be told about.
+            try (PreparedStatement check = conn.prepareStatement(
+                    "SELECT 1 FROM spam_reports WHERE reporter_user_id = ? AND reported_user_id = ? "
+                            + "AND status = 'OPEN' LIMIT 1")) {
+                check.setInt(1, reporterId);
+                check.setInt(2, reportedUserId);
+                try (ResultSet rs = check.executeQuery()) {
+                    return rs.next();
+                }
+            }
         } catch (SQLException e) {
             e.printStackTrace();
             return false;

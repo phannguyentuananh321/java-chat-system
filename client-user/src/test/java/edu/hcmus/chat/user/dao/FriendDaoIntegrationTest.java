@@ -183,8 +183,8 @@ class FriendDaoIntegrationTest {
         assertTrue(spamReportDao.hasMessageFromUserInSharedConversation(reporter, reported),
                 "a message in a shared group counts as report evidence");
         assertTrue(spamReportDao.insertReport(reporter, reported));
-        assertFalse(spamReportDao.insertReport(reporter, reported),
-                "a second OPEN report for the same pair must not be inserted");
+        assertTrue(spamReportDao.insertReport(reporter, reported),
+                "reporting again while OPEN is an idempotent success, not a failure");
         assertFalse(spamReportDao.hasMessageFromUserInSharedConversation(reporter, silent),
                 "a group member who never sent anything still cannot be reported");
 
