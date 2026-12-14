@@ -141,12 +141,23 @@ class ChatMainPanelLlmIntegrationTest {
                 "empty E2EE group must lock the rewrite button from metadata alone");
 
         selectConversation(panel, plainGroupId);
+        assertFalse(findButton(panel, "Gợi ý AI").isEnabled(),
+                "verified plain group with zero messages has nothing to suggest from yet");
+
+        assertTrue(chatDao.insertMessage(plainGroupId, aliceId, "hello plain group"));
+        selectConversation(panel, directId);
+        selectConversation(panel, plainGroupId);
         assertTrue(findButton(panel, "Gợi ý AI").isEnabled(),
-                "verified non-encrypted empty group must allow AI");
+                "verified non-encrypted group with messages must allow AI");
 
         selectConversation(panel, directId);
+        assertFalse(findButton(panel, "Gợi ý AI").isEnabled(),
+                "empty direct chat has nothing to suggest from yet");
+        assertTrue(chatDao.insertMessage(directId, bobId, "hi alice"));
+        selectConversation(panel, plainGroupId);
+        selectConversation(panel, directId);
         assertTrue(findButton(panel, "Gợi ý AI").isEnabled(),
-                "direct chat must allow AI");
+                "direct chat with messages must allow AI");
     }
 
     private int findConversationId(int userId, String name) {

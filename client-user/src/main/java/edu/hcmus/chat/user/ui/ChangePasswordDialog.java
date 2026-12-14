@@ -2,6 +2,7 @@ package edu.hcmus.chat.user.ui;
 
 import edu.hcmus.chat.common.ui.Theme;
 import edu.hcmus.chat.user.service.AuthService;
+import edu.hcmus.chat.user.service.SocketChatService;
 import edu.hcmus.chat.user.service.UserServiceFactory;
 import edu.hcmus.chat.user.session.SessionContext;
 import edu.hcmus.chat.user.validation.PasswordPolicy;
@@ -148,6 +149,9 @@ public class ChangePasswordDialog extends JDialog {
                 success -> {
                     setBusy(false);
                     if (success) {
+                        if (UserServiceFactory.getChatService() instanceof SocketChatService socketChatService) {
+                            socketChatService.setConnectionPassword(newPassword.toCharArray());
+                        }
                         dispose();
                         JOptionPane.showMessageDialog(getOwner(),
                                 "Đổi mật khẩu thành công. Các phiên đăng nhập khác đã bị đóng.",

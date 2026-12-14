@@ -54,7 +54,8 @@ public class FriendManagementPanel extends JPanel {
         if (chatService instanceof SocketChatService socketService) {
             this.socketChatService = socketService;
             this.dataChangedListener = changed -> {
-                if ("friend".equals(changed.scope()) && SessionContext.isOperational()) {
+                if (("friend".equals(changed.scope()) || "presence".equals(changed.scope())
+                        || "profile".equals(changed.scope())) && SessionContext.isOperational()) {
                     SwingUtilities.invokeLater(this::loadData);
                 }
             };

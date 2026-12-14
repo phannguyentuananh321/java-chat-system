@@ -133,6 +133,14 @@ public class GroupManageDialog extends JDialog {
     private void loadMembers() {
         membersModel.setRowCount(0);
         try {
+            chatService.getConversations().stream()
+                    .filter(c -> c.conversationId() == conversationId)
+                    .findFirst()
+                    .ifPresent(c -> groupNameField.setText(c.name()));
+        } catch (IllegalStateException ignored) {
+            // Title refresh is best-effort; the member list below carries the error.
+        }
+        try {
             for (ChatService.GroupMemberInfo member : chatService.getGroupMembers(conversationId)) {
                 membersModel.addRow(new Object[]{
                         member.userId(),

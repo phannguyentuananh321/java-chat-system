@@ -224,8 +224,8 @@ class AuthServiceMySqlIntegrationTest {
 
             assertFalse(request.get(60, TimeUnit.SECONDS),
                     "kích hoạt thất bại sau khi gửi phải báo thất bại, không báo thành công giả");
-            assertNull(pendingConsumedAt(pendingId),
-                    "yêu cầu chờ không được bị tiêu thụ khi kích hoạt rollback");
+            assertTrue(pendingConsumedAt(pendingId) != null,
+                    "mật khẩu tạm đã gửi nhưng kích hoạt lỗi phải bị vô hiệu hoá");
             assertNull(sessionDao.findById(sessionId).orElseThrow().logoutAt(),
                     "phiên không được bị đóng khi kích hoạt thất bại");
             assertEquals(hashBefore, passwordHashFromDb());

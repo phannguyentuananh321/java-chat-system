@@ -352,7 +352,11 @@ public class SocketChatService implements ChatService {
                 closeQuietlyLocked();
             }
         }
-        return fallback.createOrOpenDirectConversation(otherUserId);
+        int createdId = fallback.createOrOpenDirectConversation(otherUserId);
+        if (createdId > 0) {
+            notifyDataChanged("conversation", createdId, List.of(otherUserId));
+        }
+        return createdId;
     }
 
     @Override
@@ -368,7 +372,11 @@ public class SocketChatService implements ChatService {
                 closeQuietlyLocked();
             }
         }
-        return fallback.clearHistory(conversationId);
+        boolean cleared = fallback.clearHistory(conversationId);
+        if (cleared) {
+            notifyDataChanged("conversation", conversationId, List.of(userId));
+        }
+        return cleared;
     }
 
     @Override
@@ -385,7 +393,11 @@ public class SocketChatService implements ChatService {
                 closeQuietlyLocked();
             }
         }
-        return fallback.deleteMessages(conversationId, messageIds);
+        boolean deleted = fallback.deleteMessages(conversationId, messageIds);
+        if (deleted) {
+            notifyDataChanged("conversation", conversationId, List.of(userId));
+        }
+        return deleted;
     }
 
     @Override
@@ -393,6 +405,11 @@ public class SocketChatService implements ChatService {
         int userId = requireCurrentUserId();
         if (query == null || query.trim().isEmpty()) {
             return List.of();
+        }
+        if (conversationId == null || encryptionSupport.isEncrypted(conversationId)) {
+            // Global search spans encrypted groups whose ciphertext the DAO
+            // SQL cannot match; the JDBC fallback decrypts before filtering.
+            return fallback.searchMessages(query, conversationId);
         }
         if (ensureConnected(userId)) {
             try {

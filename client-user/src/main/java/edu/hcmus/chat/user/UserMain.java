@@ -3,6 +3,7 @@ package edu.hcmus.chat.user;
 import edu.hcmus.chat.common.ui.Theme;
 import edu.hcmus.chat.user.auth.AuthFrame;
 import edu.hcmus.chat.user.dao.ChatDaoImplement;
+import edu.hcmus.chat.user.security.UserKeyHolder;
 import edu.hcmus.chat.user.socket.ChatSocketServer;
 import edu.hcmus.chat.user.service.AuthService;
 import edu.hcmus.chat.user.service.LogoutResult;
@@ -133,6 +134,10 @@ public class UserMain {
     }
 
     private static void handleSessionEnded(JFrame mainFrame, SessionMonitor.EndReason reason) {
+        if (UserServiceFactory.getChatService() instanceof SocketChatService socketChatService) {
+            socketChatService.clearConnectionPassword();
+        }
+        UserKeyHolder.clearAll();
         mainFrame.dispose();
         String message = reason == SessionMonitor.EndReason.UNVERIFIABLE
                 ? "Không xác minh được phiên đăng nhập trong thời gian cho phép.\n"

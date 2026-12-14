@@ -294,8 +294,8 @@ class AuthServiceTest {
         assertNull(store.sessions.get(openSession).logoutAt,
                 "session không được đóng khi kích hoạt thất bại");
         assertEquals(1, store.pendingRequests.size());
-        assertNull(store.pendingRequests.values().iterator().next().consumedAt,
-                "yêu cầu chờ chưa bị tiêu thụ khi kích hoạt rollback");
+        assertTrue(store.pendingRequests.values().iterator().next().consumedAt != null,
+                "mật khẩu tạm đã gửi nhưng kích hoạt lỗi phải bị vô hiệu hoá, không để lại yêu cầu chờ chết");
         assertTrue(service.login("alice", OLD_PASSWORD));
         assertFalse(service.login("alice", emailSender.lastTemporaryPassword),
                 "mật khẩu tạm trong email chưa được kích hoạt thì không dùng được");

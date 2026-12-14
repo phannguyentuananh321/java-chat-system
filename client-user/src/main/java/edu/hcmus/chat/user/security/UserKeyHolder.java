@@ -35,6 +35,11 @@ public final class UserKeyHolder {
         return GROUP_KEYS.get(groupCacheKey(userId, conversationId, keyVersion));
     }
 
+    public static void clearAll() {
+        PRIVATE_KEYS.clear();
+        GROUP_KEYS.clear();
+    }
+
     public static void clearUser(int userId) {
         PRIVATE_KEYS.remove(userId);
         String prefix = userId + "#";

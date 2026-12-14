@@ -170,6 +170,9 @@ public class ChatSocketServer implements AutoCloseable {
         dispatcher.send("/chat/direct", DirectBody.class, (ctx, body) -> {
             requireBoundUser(ctx, body.userAId());
             int conversationId = chatDao.createOrOpenDirectConversation(body.userAId(), body.userBId());
+            if (conversationId > 0) {
+                broadcastChanged(java.util.Set.of(body.userAId(), body.userBId()), "conversation", conversationId);
+            }
             return new ConversationIdResponse(conversationId);
         });
         dispatcher.send("/chat/createGroup", CreateGroupBody.class, (ctx, body) -> {
@@ -237,16 +240,28 @@ public class ChatSocketServer implements AutoCloseable {
             return changed;
         });
         dispatcher.send("/chat/members", MembersBody.class, (ctx, body) -> {
-            requireBoundUser(ctx, body.userId());
+            int boundUserId = requireBoundUser(ctx, body.userId());
+            if (!chatDao.findMemberUserIds(body.conversationId()).contains(boundUserId)) {
+                return new MembersResponse(java.util.List.of());
+            }
             return new MembersResponse(chatDao.findGroupMembers(body.conversationId()));
         });
         dispatcher.send("/chat/clearHistory", ClearHistoryBody.class, (ctx, body) -> {
-            requireBoundUser(ctx, body.userId());
-            return chatDao.clearHistory(body.conversationId(), body.userId());
+            int boundUserId = requireBoundUser(ctx, body.userId());
+            boolean changed = chatDao.clearHistory(body.conversationId(), boundUserId);
+            if (changed) {
+                // Per-user visibility: only the actor's own sessions refresh.
+                broadcastChanged(java.util.Set.of(boundUserId), "conversation", body.conversationId());
+            }
+            return changed;
         });
         dispatcher.send("/chat/deleteMessages", DeleteMessagesBody.class, (ctx, body) -> {
-            requireBoundUser(ctx, body.userId());
-            return chatDao.deleteSelectedMessages(body.conversationId(), body.userId(), body.messageIds());
+            int boundUserId = requireBoundUser(ctx, body.userId());
+            boolean changed = chatDao.deleteSelectedMessages(body.conversationId(), boundUserId, body.messageIds());
+            if (changed) {
+                broadcastChanged(java.util.Set.of(boundUserId), "conversation", body.conversationId());
+            }
+            return changed;
         });
         dispatcher.send("/chat/search", SearchBody.class, (ctx, body) -> {
             int boundUserId = requireBoundUser(ctx, body.userId());
@@ -272,7 +287,13 @@ public class ChatSocketServer implements AutoCloseable {
         });
 
         this.server = new ApServer(port, dispatcher)
-                .canRegisterEvents(session -> session.get("userId") != null);
+                .canRegisterEvents(session -> session.get("userId") != null)
+                .onDisconnect(session -> {
+                    Object bound = session.get("userId");
+                    if (bound instanceof Number) {
+                        broadcastChanged(null, "presence", 0);
+                    }
+                });
     }
 
     public void start() throws IOException {

@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /**
  * Screen: main chat frame (User subsystem).
@@ -58,6 +59,9 @@ public class ChatMainPanel extends JPanel {
      * so an empty E2EE group is locked exactly like one with messages.
      */
     private boolean currentConversationAiAllowed;
+    private int currentConversationMessageCount;
+    private final Consumer<Integer> messageReceivedListener = this::handleIncomingMessage;
+    private final Consumer<SocketChatService.DataChanged> dataChangedListener = this::handleDataChanged;
 
     private Runnable onLogoutRequested;
 
@@ -92,8 +96,8 @@ public class ChatMainPanel extends JPanel {
         this.llmService = java.util.Objects.requireNonNull(llmService, "llmService");
         initComponents();
         if (chatService instanceof SocketChatService socketChatService) {
-            socketChatService.setOnMessageReceived(this::handleIncomingMessage);
-            socketChatService.addDataChangedListener(this::handleDataChanged);
+            socketChatService.setOnMessageReceived(messageReceivedListener);
+            socketChatService.addDataChangedListener(dataChangedListener);
         }
         loadConversations();
     }
@@ -400,10 +404,26 @@ public class ChatMainPanel extends JPanel {
         SwingUtilities.invokeLater(() -> {
             int currentConversationId = currentActiveContact == null ? -1 : currentActiveContact.conversationId();
             loadConversations();
-            if (currentConversationId == conversationId) {
-                selectConversationById(conversationId);
+            if (currentConversationId > 0) {
+                // Reloading auto-selects the first row; restore the open
+                // conversation so a background message never yanks selection.
+                selectConversationById(currentConversationId);
             }
         });
+    }
+
+    /** Unregisters realtime listeners; invoked when this panel leaves the display hierarchy. */
+    void closeRealtimeUpdates() {
+        if (chatService instanceof SocketChatService socketChatService) {
+            socketChatService.removeDataChangedListener(dataChangedListener);
+            socketChatService.setOnMessageReceived(null);
+        }
+    }
+
+    @Override
+    public void removeNotify() {
+        closeRealtimeUpdates();
+        super.removeNotify();
     }
 
     /**
@@ -427,6 +447,19 @@ public class ChatMainPanel extends JPanel {
                         return;
                     }
                 }
+                // No longer in the list (removed from this group): evict the
+                // stale conversation from view instead of leaving it open.
+                llmGeneration++;
+                currentConversationAiAllowed = false;
+                currentConversationMessageCount = 0;
+                currentActiveContact = null;
+                messageListContainer.removeAll();
+                messageListContainer.revalidate();
+                messageListContainer.repaint();
+                activeChatTitleLabel.setText("Hội thoại");
+                activeChatStatusLabel.setText("Bạn không còn là thành viên của hội thoại này");
+                refreshLlmButtons();
+                return;
             }
             selectConversationById(currentConversationId);
         });
@@ -464,6 +497,7 @@ public class ChatMainPanel extends JPanel {
         // Any LLM result still in flight belongs to the previous conversation now.
         llmGeneration++;
         currentConversationAiAllowed = false;
+        currentConversationMessageCount = 0;
         this.currentActiveContact = contact;
         refreshLlmButtons();
         selectedMessageIds.clear();
@@ -534,6 +568,7 @@ public class ChatMainPanel extends JPanel {
         }
         currentConversationAiAllowed = metadataAllowsAi
                 && messages.stream().noneMatch(DummyMessage::encrypted);
+        currentConversationMessageCount = messages.size();
         refreshLlmButtons();
         for (DummyMessage msg : messages) {
             ChatBubblePanel bubble = new ChatBubblePanel(
@@ -969,7 +1004,7 @@ public class ChatMainPanel extends JPanel {
         boolean hasConversation = currentActiveContact != null;
         boolean enabled = configured && hasConversation
                 && currentConversationAiAllowed && !llmRequestInFlight;
-        suggestButton.setEnabled(enabled);
+        suggestButton.setEnabled(enabled && currentConversationMessageCount > 0);
         String draft = messageInputField == null ? "" : messageInputField.getText();
         rewriteButton.setEnabled(enabled && !draft.isBlank());
 
@@ -983,6 +1018,8 @@ public class ChatMainPanel extends JPanel {
                     + "hoặc chưa xác minh được trạng thái mã hoá";
         } else if (llmRequestInFlight) {
             tooltip = "Đang chờ phản hồi từ Groq...";
+        } else if (currentConversationMessageCount == 0) {
+            tooltip = "Chưa có tin nhắn nào trong hội thoại để gợi ý (vẫn sửa được bản nháp)";
         } else {
             tooltip = "Nội dung được gửi tới dịch vụ Groq (bên thứ ba) khi sử dụng";
         }

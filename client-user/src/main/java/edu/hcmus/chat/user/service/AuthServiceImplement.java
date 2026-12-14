@@ -135,7 +135,8 @@ public class AuthServiceImplement implements AuthService {
         // shared password policy, non-blank full name, properly formatted email.
         // Passwords are never trimmed before checking.
         if (!InputValidator.isValidUsername(username) || !PasswordPolicy.isValid(password)
-                || InputValidator.isBlank(fullName) || !InputValidator.isValidEmail(email)) {
+                || InputValidator.isBlank(fullName) || !InputValidator.isValidEmail(email)
+                || (dateOfBirth != null && dateOfBirth.isAfter(LocalDate.now(clock)))) {
             return false;
         }
 
@@ -185,6 +186,7 @@ public class AuthServiceImplement implements AuthService {
             return false;
         }
         String normalizedEmail = email.trim();
+        Long sentPendingRequestId = null;
 
         try {
             Optional<User> maybeUser = userDao.findByEmail(normalizedEmail);
@@ -246,6 +248,8 @@ public class AuthServiceImplement implements AuthService {
                 return false;
             }
 
+            sentPendingRequestId = pendingRequestId;
+
             // Transaction 2: activates only if the pending request is still valid and
             // not superseded/invalidated; password change, session closing and
             // pending consumption happen in this single transaction.
@@ -275,10 +279,27 @@ public class AuthServiceImplement implements AuthService {
                         connection, pending.userId(), pending.requestId(), activationTime);
                 return true;
             });
+            if (!activated) {
+                invalidatePendingQuietly(sentPendingRequestId);
+            }
             return activated;
         } catch (DataAccessException e) {
             // Transaction rolled back: password and sessions keep their previous state.
+            // If the mail was already accepted, drop the pending row so the
+            // dead temporary password cannot be mistaken for a usable one.
+            invalidatePendingQuietly(sentPendingRequestId);
             return false;
+        }
+    }
+
+    private void invalidatePendingQuietly(Long pendingRequestId) {
+        if (pendingRequestId == null) {
+            return;
+        }
+        try {
+            resetRequestDao.invalidateById(pendingRequestId, clock.instant());
+        } catch (RuntimeException e) {
+            LOGGER.log(Level.WARNING, "Không vô hiệu hoá được yêu cầu đặt lại mật khẩu tồn đọng", e);
         }
     }
 
@@ -337,6 +358,9 @@ public class AuthServiceImplement implements AuthService {
                 if (!BCrypt.checkpw(oldPassword, user.passwordHash())) {
                     return false;
                 }
+                if (BCrypt.checkpw(newPassword, user.passwordHash())) {
+                    return false;
+                }
 
                 // Update the password first, then revoke other sessions. If either
                 // step fails, rollback prevents wrongful session revocation.
@@ -349,7 +373,11 @@ public class AuthServiceImplement implements AuthService {
                 // so the next login can still unlock it; failure here rolls back
                 // the whole password change instead of stranding the key under the old password.
                 var privateKey = UserKeyHolder.getPrivateKey(user.userId());
-                if (privateKey != null && user.encryptedPrivateKey() != null && !user.encryptedPrivateKey().isBlank()) {
+                boolean hasStoredKey = user.encryptedPrivateKey() != null && !user.encryptedPrivateKey().isBlank();
+                if (hasStoredKey && privateKey == null) {
+                    throw new DataAccessException("Không nạp được khoá riêng hiện tại, huỷ transaction");
+                }
+                if (privateKey != null && hasStoredKey) {
                     try {
                         String reEncrypted = GroupCrypto.encryptPrivateKey(privateKey, newPassword);
                         if (userDao.updateEncryptedPrivateKey(connection, user.userId(), reEncrypted) != 1) {

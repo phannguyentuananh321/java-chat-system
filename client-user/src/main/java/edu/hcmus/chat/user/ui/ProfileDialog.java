@@ -211,6 +211,9 @@ public class ProfileDialog extends JDialog {
             case SUCCESS -> {
                 // Could be a no-op (version unchanged) or a real write (version +1),
                 // so re-read to obtain the exact version instead of guessing.
+                if (UserServiceFactory.getChatService() instanceof edu.hcmus.chat.user.service.SocketChatService socketChatService) {
+                    socketChatService.notifyDataChanged("profile", 0, java.util.List.of());
+                }
                 setBusy(false, "Đã lưu hồ sơ.", Theme.SUCCESS_COLOR);
                 reloadAfterWrite(true);
             }
@@ -265,6 +268,7 @@ public class ProfileDialog extends JDialog {
     private void setBusy(boolean busy, String message, Color color) {
         this.busy = busy;
         fullNameField.setEnabled(!busy && loaded);
+        emailField.setEnabled(!busy && loaded);
         addressField.setEnabled(!busy && loaded);
         dateOfBirthField.setEnabled(!busy && loaded);
         genderCombo.setEnabled(!busy && loaded);
@@ -275,6 +279,7 @@ public class ProfileDialog extends JDialog {
     private void disableSaving() {
         loaded = false;
         fullNameField.setEnabled(false);
+        emailField.setEnabled(false);
         addressField.setEnabled(false);
         dateOfBirthField.setEnabled(false);
         genderCombo.setEnabled(false);
