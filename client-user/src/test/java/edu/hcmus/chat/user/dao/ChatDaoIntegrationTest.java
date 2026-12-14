@@ -489,6 +489,95 @@ class ChatDaoIntegrationTest {
     }
 
     @Test
+    void conversationPreviewSkipsDeletedLastMessage() {
+        int alice = createUser("Preview Alice");
+        int bob = createUser("Preview Bob");
+        int conversationId = chatDao.createOrOpenDirectConversation(alice, bob);
+        createdConversationIds.add(conversationId);
+        assertTrue(chatDao.insertMessage(conversationId, alice, "first message"));
+        assertTrue(chatDao.insertMessage(conversationId, alice, "secret last message"));
+        long lastId = chatDao.findMessagesByConversationId(conversationId, alice).stream()
+                .mapToLong(m -> m.messageId()).max().orElseThrow();
+        assertTrue(chatDao.deleteSelectedMessages(conversationId, alice, List.of(lastId)));
+
+        var contact = chatDao.findConversationsByUserId(
+                        alice, Instant.now().minus(Duration.ofMinutes(3))).stream()
+                .filter(c -> c.conversationId() == conversationId).findFirst().orElseThrow();
+        assertEquals("first message", contact.lastMessage(),
+                "preview must fall back to the newest not-deleted message");
+    }
+
+    @Test
+    void encryptedSearchFindsPlaintextAndPlainInsertIntoEncryptedGroupIsRejected() {
+        AuthServiceImplement authService = newAuthService();
+        int aliceId = registerWithKeys(authService, "Search Alice");
+        int bobId = registerWithKeys(authService, "Search Bob");
+        ChatServiceImplement chatService = new ChatServiceImplement(chatDao);
+        assertTrue(authService.login(usernameById(aliceId), "password123"));
+        assertTrue(chatService.createGroup("Nhóm E2EE tìm kiếm", List.of(bobId), true));
+        int groupId = createdGroupId(aliceId, "Nhóm E2EE tìm kiếm");
+        chatService.sendMessage(groupId, "a findable secretword here");
+
+        assertFalse(chatDao.insertMessage(groupId, aliceId, "plaintext into encrypted group"),
+                "plain insert into an E2EE conversation must be rejected at DAO level");
+        assertFalse(chatDao.insertEncryptedMessage(groupId, aliceId, "AAAA", 99, "AAAA"),
+                "encrypted insert with a stale key version must be rejected");
+
+        assertTrue(chatService.searchMessages("secretword", groupId).stream()
+                        .anyMatch(h -> h.content().contains("secretword")),
+                "scoped search inside an E2EE group must match decrypted content");
+        assertTrue(chatService.searchMessages("secretword", null).stream()
+                        .anyMatch(h -> h.conversationId() == groupId && h.content().contains("secretword")),
+                "global search must also find E2EE group messages");
+    }
+
+    @Test
+    void readdedMemberStartsAsPlainMemberAndDuplicateAddKeepsHistory() {
+        AuthServiceImplement authService = newAuthService();
+        int aliceId = registerWithKeys(authService, "Readd Alice");
+        int bobId = registerWithKeys(authService, "Readd Bob");
+        ChatServiceImplement chatService = new ChatServiceImplement(chatDao);
+        assertTrue(authService.login(usernameById(aliceId), "password123"));
+
+        assertTrue(chatService.createGroup("Nhóm E2EE thêm lại", List.of(bobId), true));
+        int groupId = createdGroupId(aliceId, "Nhóm E2EE thêm lại");
+        chatService.sendMessage(groupId, "before duplicate add");
+
+        // Duplicate add of an already-active member must keep joined_at/history.
+        assertTrue(chatService.addGroupMembers(groupId, List.of(bobId)));
+        assertTrue(authService.login(usernameById(bobId), "password123"));
+        assertTrue(chatService.getMessages(groupId).stream()
+                        .anyMatch(m -> m.content().equals("before duplicate add")),
+                "duplicate add must not hide previously visible E2EE history");
+
+        // Former admin removed then re-added must come back as MEMBER.
+        SessionContext.signIn(aliceId, usernameById(aliceId), 881L);
+        assertTrue(chatDao.setGroupMemberAdmin(groupId, aliceId, bobId, true));
+        assertTrue(chatService.removeGroupMember(groupId, bobId));
+        assertTrue(chatService.addGroupMembers(groupId, List.of(bobId)));
+        var bobRole = chatDao.findGroupMembers(groupId).stream()
+                .filter(m -> m.userId() == bobId).findFirst().orElseThrow().memberRole();
+        assertEquals("MEMBER", bobRole, "re-added former admin must not regain ADMIN");
+    }
+
+    @Test
+    void directConversationRejectsAddedMembersAndGroupMembersStayPrivate() {
+        int alice = createUser("DirectGuard Alice");
+        int bob = createUser("DirectGuard Bob");
+        int carol = createUser("DirectGuard Carol");
+        int directId = chatDao.createOrOpenDirectConversation(alice, bob);
+        createdConversationIds.add(directId);
+
+        assertFalse(chatDao.addGroupMembers(directId, alice, List.of(carol), java.util.Map.of()),
+                "a third user must not be addable to a direct conversation");
+
+        ChatServiceImplement chatService = new ChatServiceImplement(chatDao);
+        SessionContext.signIn(carol, usernameById(carol), 882L);
+        assertTrue(chatService.getGroupMembers(directId).isEmpty(),
+                "non-members must not enumerate a conversation's members");
+    }
+
+    @Test
     void concurrentDemotionOfTwoAdminsLeavesExactlyOneAdmin() throws Exception {
         int alice = createUser("Alice");
         int bob = createUser("Bob");

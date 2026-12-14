@@ -134,8 +134,52 @@ public class ChatServiceImplement implements ChatService {
             return List.of();
         }
         int currentUserId = requireCurrentUserId();
-        var hits = chatDao.searchMessages(currentUserId, query, conversationId);
-        return encryptionSupport.decryptHits(currentUserId, hits);
+        if (conversationId != null && encryptionSupport.isEncrypted(conversationId)) {
+            // SQL LIKE cannot match plaintext inside ciphertext: decrypt the
+            // visible messages first, then filter in memory.
+            return decryptFilterSearch(currentUserId, query, List.of(conversationId));
+        }
+        var hits = new java.util.ArrayList<>(encryptionSupport.decryptHits(
+                currentUserId, chatDao.searchMessages(currentUserId, query, conversationId)));
+        if (conversationId == null) {
+            var encryptedIds = chatDao.findConversationsByUserId(currentUserId,
+                            clock.instant().minus(edu.hcmus.chat.user.session.SessionPolicy.PRESENCE_WINDOW))
+                    .stream().map(c -> c.conversationId())
+                    .filter(id -> encryptionSupport.isEncrypted(id)).toList();
+            if (!encryptedIds.isEmpty()) {
+                hits.addAll(decryptFilterSearch(currentUserId, query, encryptedIds));
+                hits.sort(java.util.Comparator.comparingLong(MessageSearchHit::messageId).reversed());
+                if (hits.size() > 100) {
+                    hits = new java.util.ArrayList<>(hits.subList(0, 100));
+                }
+            }
+        }
+        return hits;
+    }
+
+    private List<MessageSearchHit> decryptFilterSearch(int userId, String query, List<Integer> conversationIds) {
+        String needle = query.trim().toLowerCase(java.util.Locale.ROOT);
+        var namesById = new java.util.HashMap<Integer, String>();
+        for (var contact : chatDao.findConversationsByUserId(userId,
+                clock.instant().minus(edu.hcmus.chat.user.session.SessionPolicy.PRESENCE_WINDOW))) {
+            namesById.put(contact.conversationId(), contact.name());
+        }
+        var result = new java.util.ArrayList<MessageSearchHit>();
+        for (int convId : conversationIds) {
+            var messages = encryptionSupport.decryptForDisplay(
+                    userId, convId, chatDao.findMessagesByConversationId(convId, userId));
+            for (var message : messages) {
+                if (message.content() != null
+                        && message.content().toLowerCase(java.util.Locale.ROOT).contains(needle)) {
+                    result.add(new MessageSearchHit(convId, namesById.getOrDefault(convId, ""),
+                            message.messageId(), message.senderId(), message.senderName(),
+                            message.content(), message.timestamp(), message.isMe(),
+                            message.encrypted(), message.keyVersion(), message.nonce()));
+                }
+            }
+        }
+        result.sort(java.util.Comparator.comparingLong(MessageSearchHit::messageId).reversed());
+        return result.size() > 100 ? result.subList(0, 100) : result;
     }
 
     @Override
@@ -191,7 +235,10 @@ public class ChatServiceImplement implements ChatService {
 
     @Override
     public List<GroupMemberInfo> getGroupMembers(int conversationId) {
-        requireCurrentUserId();
+        int currentUserId = requireCurrentUserId();
+        if (!chatDao.findMemberUserIds(conversationId).contains(currentUserId)) {
+            return List.of();
+        }
         return chatDao.findGroupMembers(conversationId).stream()
                 .map(view -> new GroupMemberInfo(view.userId(), view.username(), view.fullName(), view.memberRole()))
                 .toList();

@@ -66,7 +66,12 @@ public class ChatDaoImplement implements ChatDao {
             SELECT m.content
             FROM messages m
             WHERE m.conversation_id = c.conversation_id
+              AND (c.is_encrypted = FALSE OR m.sent_at >= cm.joined_at)
               AND (cm.history_cleared_at IS NULL OR m.sent_at > cm.history_cleared_at)
+              AND NOT EXISTS (
+                SELECT 1 FROM message_deletions md
+                WHERE md.message_id = m.message_id AND md.user_id = ?
+              )
             ORDER BY m.sent_at DESC, m.message_id DESC
             LIMIT 1
         ), '') AS last_message,
@@ -74,7 +79,12 @@ public class ChatDaoImplement implements ChatDao {
             SELECT DATE_FORMAT(m.sent_at, '%d/%m/%Y %H:%i')
             FROM messages m
             WHERE m.conversation_id = c.conversation_id
+              AND (c.is_encrypted = FALSE OR m.sent_at >= cm.joined_at)
               AND (cm.history_cleared_at IS NULL OR m.sent_at > cm.history_cleared_at)
+              AND NOT EXISTS (
+                SELECT 1 FROM message_deletions md
+                WHERE md.message_id = m.message_id AND md.user_id = ?
+              )
             ORDER BY m.sent_at DESC, m.message_id DESC
             LIMIT 1
         ), '') AS last_time,
@@ -82,7 +92,12 @@ public class ChatDaoImplement implements ChatDao {
             SELECT m.key_version
             FROM messages m
             WHERE m.conversation_id = c.conversation_id
+              AND (c.is_encrypted = FALSE OR m.sent_at >= cm.joined_at)
               AND (cm.history_cleared_at IS NULL OR m.sent_at > cm.history_cleared_at)
+              AND NOT EXISTS (
+                SELECT 1 FROM message_deletions md
+                WHERE md.message_id = m.message_id AND md.user_id = ?
+              )
             ORDER BY m.sent_at DESC, m.message_id DESC
             LIMIT 1
         ), 0) AS last_key_version,
@@ -90,7 +105,12 @@ public class ChatDaoImplement implements ChatDao {
             SELECT m.nonce
             FROM messages m
             WHERE m.conversation_id = c.conversation_id
+              AND (c.is_encrypted = FALSE OR m.sent_at >= cm.joined_at)
               AND (cm.history_cleared_at IS NULL OR m.sent_at > cm.history_cleared_at)
+              AND NOT EXISTS (
+                SELECT 1 FROM message_deletions md
+                WHERE md.message_id = m.message_id AND md.user_id = ?
+              )
             ORDER BY m.sent_at DESC, m.message_id DESC
             LIMIT 1
         ) AS last_nonce
@@ -150,6 +170,10 @@ public class ChatDaoImplement implements ChatDao {
             stmt.setInt(5, userId);
             stmt.setTimestamp(6, Timestamp.from(onlineSince));
             stmt.setInt(7, userId);
+            stmt.setInt(8, userId);
+            stmt.setInt(9, userId);
+            stmt.setInt(10, userId);
+            stmt.setInt(11, userId);
 
             try (ResultSet rs = stmt.executeQuery()) {
                 while (rs.next()) {
@@ -224,12 +248,13 @@ public class ChatDaoImplement implements ChatDao {
             conn.setAutoCommit(false);
             try {
                 try (PreparedStatement membership = conn.prepareStatement(
-                        "SELECT 1 FROM conversation_members "
-                                + "WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL")) {
+                        "SELECT c.is_encrypted FROM conversation_members cm "
+                                + "JOIN conversations c ON c.conversation_id = cm.conversation_id "
+                                + "WHERE cm.conversation_id = ? AND cm.user_id = ? AND cm.left_at IS NULL")) {
                     membership.setInt(1, conversationId);
                     membership.setInt(2, senderId);
                     try (ResultSet rs = membership.executeQuery()) {
-                        if (!rs.next()) {
+                        if (!rs.next() || rs.getBoolean(1)) {
                             conn.rollback();
                             return false;
                         }
@@ -601,6 +626,16 @@ public class ChatDaoImplement implements ChatDao {
                     conn.rollback();
                     return false;
                 }
+                try (PreparedStatement encStmt = conn.prepareStatement(
+                        "SELECT is_encrypted, current_key_version FROM conversations WHERE conversation_id = ?")) {
+                    encStmt.setInt(1, conversationId);
+                    try (ResultSet rs = encStmt.executeQuery()) {
+                        if (!rs.next() || !rs.getBoolean(1) || rs.getInt(2) != keyVersion) {
+                            conn.rollback();
+                            return false;
+                        }
+                    }
+                }
                 try (PreparedStatement stmt = conn.prepareStatement(INSERT_ENCRYPTED_MESSAGE_SQL)) {
                     stmt.setInt(1, conversationId);
                     stmt.setInt(2, senderId);
@@ -738,14 +773,32 @@ public class ChatDaoImplement implements ChatDao {
                     conn.rollback();
                     return false;
                 }
+                try (PreparedStatement typeStmt = conn.prepareStatement(
+                        "SELECT conversation_type FROM conversations WHERE conversation_id = ?")) {
+                    typeStmt.setInt(1, conversationId);
+                    try (ResultSet rs = typeStmt.executeQuery()) {
+                        if (!rs.next() || !"GROUP".equals(rs.getString(1))) {
+                            conn.rollback();
+                            return false;
+                        }
+                    }
+                }
                 if (!allUsersExist(conn, targets)) {
                     conn.rollback();
                     return false;
                 }
 
+                // Conditional assignments must precede left_at = NULL (assignments
+                // see already-updated values): rejoining resets role/read state,
+                // while re-adding an already-active member is a no-op that keeps
+                // their original joined_at (and thus their visible E2EE history).
                 try (PreparedStatement stmt = conn.prepareStatement(
                         "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'MEMBER') "
-                                + "ON DUPLICATE KEY UPDATE left_at = NULL, joined_at = CURRENT_TIMESTAMP")) {
+                                + "ON DUPLICATE KEY UPDATE "
+                                + "joined_at = IF(left_at IS NULL, joined_at, CURRENT_TIMESTAMP), "
+                                + "member_role = IF(left_at IS NULL, member_role, 'MEMBER'), "
+                                + "last_read_at = IF(left_at IS NULL, last_read_at, NULL), "
+                                + "left_at = NULL")) {
                     for (Integer targetId : targets) {
                         stmt.setInt(1, conversationId);
                         stmt.setInt(2, targetId);
