@@ -118,6 +118,20 @@ public class FriendServiceImplement implements FriendService {
     }
 
     @Override
+    public List<DummyFriend> getBlockedUsers(String nameFilter) {
+        return friendDao.findBlockedUsersByUserId(requireCurrentUserId(), onlineSince(), nameFilter);
+    }
+
+    @Override
+    public boolean unblockUser(int targetUserId) {
+        int currentUserId = requireCurrentUserId();
+        if (targetUserId == currentUserId) {
+            return false;
+        }
+        return friendDao.deleteUserBlock(currentUserId, targetUserId);
+    }
+
+    @Override
     public boolean reportSpam(int reportedUserId) {
         int currentUserId = requireCurrentUserId();
         if (reportedUserId == currentUserId) {

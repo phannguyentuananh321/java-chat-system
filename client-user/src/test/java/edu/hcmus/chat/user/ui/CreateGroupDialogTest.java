@@ -240,6 +240,16 @@ class CreateGroupDialogTest {
         }
 
         @Override
+        public List<DummyUserData.DummyFriend> getBlockedUsers(String nameFilter) {
+            return List.of();
+        }
+
+        @Override
+        public boolean unblockUser(int targetUserId) {
+            return true;
+        }
+
+        @Override
         public boolean reportSpam(int reportedUserId) {
             return true;
         }

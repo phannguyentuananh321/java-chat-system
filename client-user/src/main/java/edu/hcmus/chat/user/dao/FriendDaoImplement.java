@@ -295,6 +295,59 @@ public class FriendDaoImplement implements FriendDao {
     }
 
     @Override
+    public List<DummyFriend> findBlockedUsersByUserId(int blockerId, Instant onlineSince, String nameFilter) {
+        List<DummyFriend> blocked = new ArrayList<>();
+        String sql = """
+        SELECT u.user_id, u.username, u.full_name, u.email,
+               EXISTS (
+                SELECT 1 FROM user_sessions s
+                WHERE s.user_id = u.user_id AND s.logout_at IS NULL AND s.last_seen_at >= ?
+               ) AS is_online
+            FROM user_blocks b
+            JOIN users u ON u.user_id = b.blocked_user_id
+            WHERE b.blocker_user_id = ? AND u.deleted_at IS NULL
+              AND (u.username LIKE ? OR u.full_name LIKE ?)
+            ORDER BY u.full_name
+        """;
+        try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
+            String pattern = likePattern(nameFilter);
+            stmt.setTimestamp(1, Timestamp.from(onlineSince));
+            stmt.setInt(2, blockerId);
+            stmt.setString(3, pattern);
+            stmt.setString(4, pattern);
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    blocked.add(new DummyFriend(
+                            rs.getInt("user_id"),
+                            rs.getString("username"),
+                            rs.getString("full_name"),
+                            rs.getString("email"),
+                            rs.getBoolean("is_online")
+                    ));
+                }
+            }
+        }
+        catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return blocked;
+    }
+
+    @Override
+    public boolean deleteUserBlock(int blockerId, int blockedId) {
+        String sql = "DELETE FROM user_blocks WHERE blocker_user_id = ? AND blocked_user_id = ?";
+        try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, blockerId);
+            stmt.setInt(2, blockedId);
+            return stmt.executeUpdate() > 0;
+        }
+        catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    @Override
     public boolean insertUserBlock(int blockerId, int blockedId) {
         String sql = "INSERT IGNORE INTO user_blocks (blocker_user_id, blocked_user_id) VALUES (?, ?)";
         try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {

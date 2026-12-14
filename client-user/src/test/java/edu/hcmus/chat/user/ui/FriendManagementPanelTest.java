@@ -59,7 +59,7 @@ class FriendManagementPanelTest {
         });
 
         JTabbedPane tabbedPane = callOnEdt(() -> findComponent(frame.getContentPane(), JTabbedPane.class));
-        assertEquals(3, tabbedPane.getTabCount(), "phải có tab Bạn bè, Bạn bè online và Lời mời");
+        assertEquals(4, tabbedPane.getTabCount(), "phải có tab Bạn bè, Bạn bè online, Lời mời và Đã chặn");
 
         runOnEdt(() -> tabbedPane.setSelectedIndex(1));
         Component onlineTab = callOnEdt(() -> tabbedPane.getComponentAt(1));
@@ -144,6 +144,33 @@ class FriendManagementPanelTest {
         assertEquals(1, friendService.removeCalls.get());
         assertEquals(List.of("Không hủy được kết bạn với Bob Nguyen."), panel.messages);
         assertEquals(2, friendsTable.getModel().getRowCount(), "dòng bạn bè không được xoá oan khi service thất bại");
+    }
+
+    @Test
+    void unblockFromBlockedTabCallsServiceAndRemovesRow() throws Exception {
+        AtomicReference<RecordingFriendPanel> panelRef = new AtomicReference<>();
+        runOnEdt(() -> {
+            RecordingFriendPanel panel = new RecordingFriendPanel(friendService, chatService);
+            panelRef.set(panel);
+            frame = new JFrame("test");
+            frame.setContentPane(panel);
+        });
+        RecordingFriendPanel panel = panelRef.get();
+
+        JTabbedPane tabbedPane = callOnEdt(() -> findComponent(frame.getContentPane(), JTabbedPane.class));
+        runOnEdt(() -> tabbedPane.setSelectedIndex(3));
+        Component blockedTab = callOnEdt(() -> tabbedPane.getComponentAt(3));
+        JTable blockedTable = callOnEdt(() -> findComponent(blockedTab, JTable.class));
+
+        assertEquals(1, blockedTable.getModel().getRowCount(), "tab Đã chặn phải liệt kê người đã chặn");
+        runOnEdt(() -> blockedTable.setRowSelectionInterval(0, 0));
+        JButton unblockButton = callOnEdt(() -> findButton(blockedTab, "Gỡ chặn (Unblock)"));
+        runOnEdt(unblockButton::doClick);
+
+        assertEquals(1, friendService.unblockCalls.get());
+        assertEquals(10, friendService.lastUnblockedId.get());
+        assertEquals(0, blockedTable.getModel().getRowCount(), "gỡ chặn xong dòng phải biến mất khỏi tab");
+        assertEquals(List.of("Đã gỡ chặn Dave Le. Hai bên có thể kết bạn lại từ đầu."), panel.messages);
     }
 
     private static final class RecordingFriendPanel extends FriendManagementPanel {
@@ -237,6 +264,11 @@ class FriendManagementPanelTest {
         volatile boolean removeResult = true;
         final AtomicInteger acceptCalls = new AtomicInteger();
         final AtomicInteger removeCalls = new AtomicInteger();
+        final AtomicInteger unblockCalls = new AtomicInteger();
+        final AtomicInteger lastUnblockedId = new AtomicInteger(-1);
+        volatile boolean unblockResult = true;
+        final List<DummyUserData.DummyFriend> blocked = List.of(
+                new DummyUserData.DummyFriend(10, "dave", "Dave Le", "dave@example.com", false));
         List<DummyUserData.DummyFriendRequest> requests = List.of(
                 new DummyUserData.DummyFriendRequest(77, 8, "Bob Nguyen", "bob@example.com", "01/01/2026 09:00"));
         private final List<DummyUserData.DummyFriend> friends = List.of(
@@ -299,6 +331,18 @@ class FriendManagementPanelTest {
         @Override
         public boolean blockUser(int targetUserId) {
             return true;
+        }
+
+        @Override
+        public List<DummyUserData.DummyFriend> getBlockedUsers(String nameFilter) {
+            return blocked;
+        }
+
+        @Override
+        public boolean unblockUser(int targetUserId) {
+            unblockCalls.incrementAndGet();
+            lastUnblockedId.set(targetUserId);
+            return unblockResult;
         }
 
         @Override

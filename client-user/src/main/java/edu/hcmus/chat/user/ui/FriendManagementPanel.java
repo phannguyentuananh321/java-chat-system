@@ -34,6 +34,7 @@ public class FriendManagementPanel extends JPanel {
     private DefaultTableModel friendsTableModel;
     private DefaultTableModel requestsTableModel;
     private DefaultTableModel onlineTableModel;
+    private DefaultTableModel blockedTableModel;
     private DefaultTableModel searchResultsModel;
 
     private JTextField friendsFilterField;
@@ -166,10 +167,17 @@ public class FriendManagementPanel extends JPanel {
                 return false;
             }
         };
+        blockedTableModel = new DefaultTableModel(new String[]{"ID", "Tên đăng nhập", "Họ và tên", "Email", "Trạng thái"}, 0) {
+            @Override
+            public boolean isCellEditable(int row, int column) {
+                return false;
+            }
+        };
 
         tabbedPane.addTab("Danh sách bạn bè", createFriendsTab(false));
         tabbedPane.addTab("Bạn bè online", createFriendsTab(true));
         tabbedPane.addTab("Lời mời kết bạn", createRequestsTab());
+        tabbedPane.addTab("Đã chặn", createBlockedTab());
 
         add(tabbedPane, BorderLayout.CENTER);
     }
@@ -243,6 +251,44 @@ public class FriendManagementPanel extends JPanel {
 
         panel.add(toolbar, BorderLayout.SOUTH);
         return panel;
+    }
+
+    private JPanel createBlockedTab() {
+        JPanel panel = new JPanel(new BorderLayout(0, 10));
+        panel.setBackground(Theme.BG_SURFACE);
+        panel.setBorder(Theme.createCardBorder(12));
+
+        JTable table = createTableFromModel(blockedTableModel);
+        panel.add(new JScrollPane(table), BorderLayout.CENTER);
+
+        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
+        toolbar.setOpaque(false);
+        JButton btnUnblock = Theme.createSecondaryButton("Gỡ chặn (Unblock)");
+        btnUnblock.addActionListener(e -> handleUnblock(blockedTableModel, table));
+        toolbar.add(btnUnblock);
+        panel.add(toolbar, BorderLayout.SOUTH);
+        return panel;
+    }
+
+    private void handleUnblock(DefaultTableModel model, JTable table) {
+        Integer userId = selectedUserId(model, table);
+        if (userId == null) {
+            return;
+        }
+        int selectedRow = table.getSelectedRow();
+        String name = (String) model.getValueAt(selectedRow, 2);
+        try {
+            if (friendService.unblockUser(userId)) {
+                model.removeRow(selectedRow);
+                notifyFriendChanged();
+                showMessage("Đã gỡ chặn " + name + ". Hai bên có thể kết bạn lại từ đầu.",
+                        "Thông báo", JOptionPane.INFORMATION_MESSAGE);
+            } else {
+                showMessage("Không gỡ chặn được " + name + ".", "Lỗi", JOptionPane.ERROR_MESSAGE);
+            }
+        } catch (IllegalStateException e) {
+            showSessionError();
+        }
     }
 
     private JPanel createRequestsTab() {
@@ -492,11 +538,20 @@ public class FriendManagementPanel extends JPanel {
             loadFriendsTab();
             loadRequestsTab();
             loadOnlineTab();
+            loadBlockedTab();
         } catch (IllegalStateException e) {
             friendsTableModel.setRowCount(0);
             requestsTableModel.setRowCount(0);
             onlineTableModel.setRowCount(0);
+            blockedTableModel.setRowCount(0);
             showSessionError();
+        }
+    }
+
+    private void loadBlockedTab() {
+        blockedTableModel.setRowCount(0);
+        for (DummyUserData.DummyFriend f : friendService.getBlockedUsers(null)) {
+            blockedTableModel.addRow(friendRow(f));
         }
     }
 

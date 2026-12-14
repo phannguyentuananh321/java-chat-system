@@ -36,5 +36,14 @@ public interface FriendService {
 
     boolean blockUser(int targetUserId);
 
+    List<DummyUserData.DummyFriend> getBlockedUsers(String nameFilter);
+
+    /**
+     * Removes a block this user previously placed. Unblocking never
+     * restores the friendship that blocking deleted; either side may
+     * send a fresh friend request afterwards.
+     */
+    boolean unblockUser(int targetUserId);
+
     boolean reportSpam(int reportedUserId);
 }

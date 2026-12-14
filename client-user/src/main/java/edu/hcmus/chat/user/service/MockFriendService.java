@@ -66,6 +66,16 @@ public class MockFriendService implements FriendService {
     }
 
     @Override
+    public java.util.List<DummyUserData.DummyFriend> getBlockedUsers(String nameFilter) {
+        return java.util.List.of();
+    }
+
+    @Override
+    public boolean unblockUser(int targetUserId) {
+        return true;
+    }
+
+    @Override
     public boolean reportSpam(int reportedUserId) {
         return true;
     }

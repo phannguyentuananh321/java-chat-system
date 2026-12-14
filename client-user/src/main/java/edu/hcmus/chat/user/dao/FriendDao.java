@@ -24,4 +24,8 @@ public interface FriendDao {
     boolean deleteFriendship(int userId1, int userId2);
 
     boolean insertUserBlock(int blockerId, int blockedId);
+
+    List<DummyFriend> findBlockedUsersByUserId(int blockerId, Instant onlineSince, String nameFilter);
+
+    boolean deleteUserBlock(int blockerId, int blockedId);
 }

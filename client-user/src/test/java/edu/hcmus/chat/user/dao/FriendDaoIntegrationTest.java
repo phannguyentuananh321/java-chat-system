@@ -230,6 +230,36 @@ class FriendDaoIntegrationTest {
     }
 
     @Test
+    void unblockingAllowsRequestsAgainWithoutRestoringFriendship() {
+        int alice = createUser("Block Alice");
+        int bob = createUser("Block Bob");
+
+        // Become friends first, then Alice blocks Bob (service-level block:
+        // friendship deleted + block row inserted).
+        assertTrue(friendDao.insertFriendRequest(alice, bob));
+        int requestId = friendDao.findPendingRequestsByReceiverId(bob, null).get(0).requestId();
+        assertTrue(friendDao.acceptFriendRequest(requestId, bob));
+        assertTrue(friendDao.deleteFriendship(alice, bob));
+        assertTrue(friendDao.insertUserBlock(alice, bob));
+
+        assertTrue(friendDao.findBlockedUsersByUserId(
+                        alice, Instant.now().minus(Duration.ofMinutes(3)), null).stream()
+                .anyMatch(f -> f.userId() == bob), "tab Đã chặn phải liệt kê được người đã chặn");
+        assertFalse(friendDao.insertFriendRequest(alice, bob), "đang chặn: không gửi lời mời được");
+        assertFalse(friendDao.insertFriendRequest(bob, alice), "đang chặn: chiều ngược cũng không được");
+
+        assertTrue(friendDao.deleteUserBlock(alice, bob), "gỡ chặn phải xoá được dòng block");
+        assertFalse(friendDao.deleteUserBlock(alice, bob), "gỡ chặn lần hai không còn gì để xoá");
+        assertTrue(friendDao.findBlockedUsersByUserId(
+                        alice, Instant.now().minus(Duration.ofMinutes(3)), null).isEmpty());
+        assertTrue(friendDao.findFriendsByUserId(alice, Instant.now().minus(Duration.ofMinutes(3)), null).isEmpty(),
+                "gỡ chặn không khôi phục tình bạn cũ đã bị xoá khi chặn");
+
+        assertTrue(friendDao.insertFriendRequest(bob, alice),
+                "sau khi gỡ chặn, hai bên kết bạn lại từ đầu được");
+    }
+
+    @Test
     void concurrentDirectConversationCreatesOnlyOneAndNonMemberCannotPost() throws Exception {
         int alice = createUser("Alice");
         int bob = createUser("Bob");
