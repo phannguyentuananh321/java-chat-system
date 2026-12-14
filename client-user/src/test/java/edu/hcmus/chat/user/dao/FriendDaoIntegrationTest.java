@@ -167,6 +167,27 @@ class FriendDaoIntegrationTest {
     }
 
     @Test
+    void spamReportAcceptsMessageSentInSharedGroupConversation() {
+        int reporter = createUser("Group Reporter");
+        int reported = createUser("Group Spammer");
+        int silent = createUser("Group Silent");
+
+        assertTrue(chatDao.createGroupConversation("Spam group", reporter, List.of(reported, silent)));
+        int groupId = chatDao.findConversationsByUserId(
+                        reporter, Instant.now().minus(Duration.ofMinutes(3))).stream()
+                .filter(c -> c.name().equals("Spam group"))
+                .findFirst().orElseThrow().conversationId();
+        createdConversationIds.add(groupId);
+
+        chatDao.insertMessage(groupId, reported, "spam in group");
+        assertTrue(spamReportDao.hasMessageFromUserInSharedConversation(reporter, reported),
+                "a message in a shared group counts as report evidence");
+        assertTrue(spamReportDao.insertReport(reporter, reported));
+        assertFalse(spamReportDao.hasMessageFromUserInSharedConversation(reporter, silent),
+                "a group member who never sent anything still cannot be reported");
+    }
+
+    @Test
     void acceptRejectAndUnfriendUpdateDatabaseCorrectly() {
         int alice = createUser("Alice");
         int bob = createUser("Bob");

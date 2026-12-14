@@ -218,6 +218,17 @@ class FriendChatPhase1Test {
         public boolean insertUserBlock(int blockerId, int blockedId) {
             return true;
         }
+
+        @Override
+        public java.util.List<DummyUserData.DummyFriend> findBlockedUsersByUserId(
+                int blockerId, java.time.Instant onlineSince, String nameFilter) {
+            return java.util.List.of();
+        }
+
+        @Override
+        public boolean deleteUserBlock(int blockerId, int blockedId) {
+            return true;
+        }
     }
 
     private static final class FakeSpamReportDao implements SpamReportDao {

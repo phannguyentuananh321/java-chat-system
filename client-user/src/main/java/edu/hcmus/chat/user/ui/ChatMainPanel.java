@@ -502,9 +502,11 @@ public class ChatMainPanel extends JPanel {
         }
 
         if (reportSpamButton != null) {
-            boolean directChat = !contact.isGroup() && contact.otherUserId() > 0;
-            reportSpamButton.setVisible(directChat);
-            reportSpamButton.setEnabled(directChat);
+            // Spam reporting applies to direct chats and to groups alike:
+            // the scope only requires the reported user to have chatted
+            // with me. In a group the handler asks which member to report.
+            reportSpamButton.setVisible(true);
+            reportSpamButton.setEnabled(true);
             reportSpamButton.setText("Báo cáo spam");
         }
         if (groupManageButton != null) {
@@ -878,16 +880,66 @@ public class ChatMainPanel extends JPanel {
         return new ImageIcon(image);
     }
 
+    /**
+     * Distinct senders (excluding the current user) appearing in the given
+     * messages, in first-appearance order: the report candidates in a group.
+     * Anyone listed has by construction sent a message in a conversation
+     * shared with the current user, satisfying the service evidence rule.
+     */
+    static java.util.LinkedHashMap<Integer, String> spamReportCandidates(
+            List<DummyMessage> messages, int currentUserId) {
+        java.util.LinkedHashMap<Integer, String> candidates = new java.util.LinkedHashMap<>();
+        if (messages != null) {
+            for (DummyMessage message : messages) {
+                if (message.senderId() > 0 && message.senderId() != currentUserId) {
+                    candidates.putIfAbsent(message.senderId(), message.senderName());
+                }
+            }
+        }
+        return candidates;
+    }
+
     private void handleReportSpam() {
         DummyContact contact = currentActiveContact;
-        if (contact == null || contact.isGroup() || contact.otherUserId() <= 0) {
+        if (contact == null) {
             return;
         }
         try {
-            boolean reported = friendService.reportSpam(contact.otherUserId());
+            boolean isGroup = contact.isGroup();
+            int reportedUserId;
+            if (isGroup) {
+                Integer currentUserId = SessionContext.currentUserId();
+                var candidates = spamReportCandidates(
+                        chatService.getMessages(contact.conversationId()),
+                        currentUserId == null ? -1 : currentUserId);
+                if (candidates.isEmpty()) {
+                    JOptionPane.showMessageDialog(this,
+                            "Chưa có thành viên nào gửi tin nhắn trong nhóm này để báo cáo.",
+                            "Thông báo", JOptionPane.INFORMATION_MESSAGE);
+                    return;
+                }
+                java.util.List<String> labels = candidates.entrySet().stream()
+                        .map(entry -> entry.getValue() + " (ID " + entry.getKey() + ")")
+                        .toList();
+                Object chosen = JOptionPane.showInputDialog(this,
+                        "Chọn thành viên muốn báo cáo spam:", "Báo cáo spam",
+                        JOptionPane.QUESTION_MESSAGE, null, labels.toArray(), labels.get(0));
+                if (chosen == null) {
+                    return;
+                }
+                reportedUserId = new ArrayList<>(candidates.keySet()).get(labels.indexOf(chosen.toString()));
+            } else {
+                if (contact.otherUserId() <= 0) {
+                    return;
+                }
+                reportedUserId = contact.otherUserId();
+            }
+            boolean reported = friendService.reportSpam(reportedUserId);
             if (reported) {
-                reportSpamButton.setEnabled(false);
-                reportSpamButton.setText("Đã báo cáo");
+                if (!isGroup) {
+                    reportSpamButton.setEnabled(false);
+                    reportSpamButton.setText("Đã báo cáo");
+                }
                 JOptionPane.showMessageDialog(this,
                         "Đã gửi báo cáo spam.", "Thông báo", JOptionPane.INFORMATION_MESSAGE);
             } else {
