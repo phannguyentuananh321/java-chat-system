@@ -3,6 +3,7 @@ package edu.hcmus.chat.user.ui;
 import edu.hcmus.chat.common.ui.Theme;
 import edu.hcmus.chat.user.service.ChatService;
 import edu.hcmus.chat.user.service.FriendService;
+import edu.hcmus.chat.user.service.SocketChatService;
 import edu.hcmus.chat.user.service.UserServiceFactory;
 
 import javax.swing.*;
@@ -24,6 +25,8 @@ public class CreateGroupDialog extends JDialog {
 
     private JTextField groupNameField;
     private JRadioButton encryptedModeRadio;
+    private SocketChatService socketChatService;
+    private java.util.function.Consumer<SocketChatService.DataChanged> dataChangedListener;
     private DefaultTableModel friendsTableModel;
     private boolean groupCreated = false;
 
@@ -37,6 +40,41 @@ public class CreateGroupDialog extends JDialog {
         this.friendService = friendService;
         initUI();
         loadFriends();
+        if (chatService instanceof SocketChatService socketService) {
+            this.socketChatService = socketService;
+            this.dataChangedListener = changed -> {
+                if ("friend".equals(changed.scope())) {
+                    SwingUtilities.invokeLater(this::reloadFriendsPreservingChecks);
+                }
+            };
+            socketService.addDataChangedListener(dataChangedListener);
+        }
+    }
+
+    @Override
+    public void dispose() {
+        if (socketChatService != null && dataChangedListener != null) {
+            socketChatService.removeDataChangedListener(dataChangedListener);
+        }
+        super.dispose();
+    }
+
+    /** Reloads the friend list after a remote change, keeping current checkmarks. */
+    private void reloadFriendsPreservingChecks() {
+        java.util.Set<Integer> checkedIds = new java.util.HashSet<>();
+        for (int row = 0; row < friendsTableModel.getRowCount(); row++) {
+            if (Boolean.TRUE.equals(friendsTableModel.getValueAt(row, 0))
+                    && friendsTableModel.getValueAt(row, 1) instanceof Number number) {
+                checkedIds.add(number.intValue());
+            }
+        }
+        loadFriends();
+        for (int row = 0; row < friendsTableModel.getRowCount(); row++) {
+            if (friendsTableModel.getValueAt(row, 1) instanceof Number number
+                    && checkedIds.contains(number.intValue())) {
+                friendsTableModel.setValueAt(Boolean.TRUE, row, 0);
+            }
+        }
     }
 
     public boolean isGroupCreated() {

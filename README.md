@@ -117,7 +117,7 @@ Tin nhắn thời gian thực (mục 11.1) đi qua **tiến trình chat server**
 
 > **Nếu không chạy server thì sao?** Ứng dụng **không sập**: client tự chuyển sang đọc/ghi CSDL trực tiếp (JDBC). Chat vẫn lưu và xem được lịch sử, nhưng **không có đẩy realtime** — tin của phía bên kia chỉ hiện khi tải lại hội thoại, gửi một tin, hoặc đăng nhập lại. Vì vậy khi demo/chấm mục realtime, hãy chạy server ở Terminal 1 như trên.
 
-**Tiện lợi trên một máy:** cửa sổ người dùng sẽ tự thử mở server nhúng trên cổng 19090 nếu cổng còn trống, nên mở hai cửa sổ client là đã có realtime mà không cần Terminal 1 (cửa sổ mở trước giữ server; đóng cửa sổ đó thì server nhúng dừng). Nếu cổng đã có server riêng chạy, client tự nối vào server đó. Tắt server nhúng bằng biến `CHAT_EMBEDDED_SERVER=false`.
+**Tiện lợi trên một máy:** cửa sổ người dùng sẽ tự thử mở server nhúng trên cổng 19090 nếu cổng còn trống, nên mở hai cửa sổ client là đã có realtime mà không cần Terminal 1 (cửa sổ mở trước giữ server; đóng cửa sổ đó thì server nhúng dừng). Nếu cổng đã có server riêng chạy, client tự nối vào server đó. Tắt server nhúng bằng biến `CHAT_EMBEDDED_SERVER=false`. Ngoài tin nhắn, server còn phát event làm mới khi lời mời kết bạn/bạn bè thay đổi, khi thành viên hoặc tên nhóm thay đổi, và khi có người đăng nhập — các cửa sổ đang mở tự tải lại danh sách mà không cần đóng/mở lại thủ công (khi không có server, client dùng JDBC trực tiếp và chỉ làm mới ở các thao tác của người dùng).
 
 ### 3.5. Biến môi trường (tuỳ chọn)
 

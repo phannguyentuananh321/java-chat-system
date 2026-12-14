@@ -10,9 +10,11 @@ import edu.hcmus.chat.user.socket.ChatSocketServer;
 import edu.hcmus.chat.user.ui.DummyUserData;
 
 import java.io.IOException;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -43,6 +45,11 @@ public class SocketChatService implements ChatService {
     private ApEventListener eventListener;
     private volatile int boundUserId = -1;
     private volatile Consumer<Integer> onMessageReceived = conversationId -> { };
+    private final List<Consumer<DataChanged>> dataChangedListeners = new CopyOnWriteArrayList<>();
+
+    /** Non-message change pushed by the server: reload the affected lists. */
+    public record DataChanged(String scope, int conversationId) {
+    }
     private volatile char[] connectionPassword;
 
     public SocketChatService() {
@@ -98,6 +105,47 @@ public class SocketChatService implements ChatService {
         this.onMessageReceived = listener == null ? conversationId -> { } : listener;
     }
 
+    /** Subscribes to server-pushed data changes (friends, groups, presence). Runs on the event thread. */
+    public void addDataChangedListener(Consumer<DataChanged> listener) {
+        if (listener != null) {
+            dataChangedListeners.add(listener);
+        }
+    }
+
+    public void removeDataChangedListener(Consumer<DataChanged> listener) {
+        dataChangedListeners.remove(listener);
+    }
+
+    /**
+     * Relays a client-side mutation (e.g. a friend operation performed
+     * directly against the DB) to the server so connected peers reload
+     * their lists. Empty targets broadcast to everyone online; the event
+     * carries no payload data. Best-effort: without a server this no-ops
+     * and peers refresh on their next open, as before.
+     */
+    public void notifyDataChanged(String scope, int conversationId, Collection<Integer> targetUserIds) {
+        int userId;
+        try {
+            userId = requireCurrentUserId();
+        } catch (IllegalStateException e) {
+            return;
+        }
+        if (!ensureConnected(userId)) {
+            return;
+        }
+        try {
+            client.send("/chat/notifyChanged", Map.of(
+                    "actorId", userId,
+                    "scope", scope,
+                    "conversationId", conversationId,
+                    "targetUserIds", targetUserIds == null ? List.of() : List.copyOf(targetUserIds)),
+                    Void.class);
+        } catch (Exception e) {
+            logSocketFailure("gửi thông báo làm mới dữ liệu", e);
+            closeQuietlyLocked();
+        }
+    }
+
     public synchronized boolean isConnected() {
         return client != null && !client.isClosed();
     }
@@ -132,6 +180,17 @@ public class SocketChatService implements ChatService {
             eventListener = new ApEventListener();
             eventListener.on(ChatSocketServer.EVENT_MESSAGE, ChatSocketServer.MessageReceivedEvent.class,
                     event -> onMessageReceived.accept(event.conversationId()));
+            eventListener.on(ChatSocketServer.EVENT_CHANGED, ChatSocketServer.DataChangedEvent.class,
+                    event -> {
+                        DataChanged changed = new DataChanged(event.scope(), event.conversationId());
+                        for (Consumer<DataChanged> listener : dataChangedListeners) {
+                            try {
+                                listener.accept(changed);
+                            } catch (RuntimeException ignored) {
+                                // One broken listener must not stop the others.
+                            }
+                        }
+                    });
             eventListener.onConnectionLost(() -> {
                 synchronized (SocketChatService.this) {
                     boundUserId = -1;

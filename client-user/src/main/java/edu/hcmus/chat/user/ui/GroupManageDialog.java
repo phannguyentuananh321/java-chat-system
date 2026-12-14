@@ -3,6 +3,7 @@ package edu.hcmus.chat.user.ui;
 import edu.hcmus.chat.common.ui.Theme;
 import edu.hcmus.chat.user.service.ChatService;
 import edu.hcmus.chat.user.service.FriendService;
+import edu.hcmus.chat.user.service.SocketChatService;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -10,6 +11,7 @@ import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /**
  * Group-management dialog: rename, add members by username,
@@ -25,6 +27,8 @@ public class GroupManageDialog extends JDialog {
 
     private JTextField groupNameField;
     private JTextField addUsernameField;
+    private SocketChatService socketChatService;
+    private Consumer<SocketChatService.DataChanged> dataChangedListener;
     private DefaultTableModel membersModel;
     private JTable membersTable;
 
@@ -36,6 +40,23 @@ public class GroupManageDialog extends JDialog {
         this.friendService = Objects.requireNonNull(friendService, "friendService");
         initUI(currentTitle);
         loadMembers();
+        if (chatService instanceof SocketChatService socketService) {
+            this.socketChatService = socketService;
+            this.dataChangedListener = changed -> {
+                if ("group".equals(changed.scope()) && changed.conversationId() == conversationId) {
+                    SwingUtilities.invokeLater(this::loadMembers);
+                }
+            };
+            socketService.addDataChangedListener(dataChangedListener);
+        }
+    }
+
+    @Override
+    public void dispose() {
+        if (socketChatService != null && dataChangedListener != null) {
+            socketChatService.removeDataChangedListener(dataChangedListener);
+        }
+        super.dispose();
     }
 
     private void initUI(String currentTitle) {

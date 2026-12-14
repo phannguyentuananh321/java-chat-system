@@ -3,7 +3,9 @@ package edu.hcmus.chat.user.ui;
 import edu.hcmus.chat.common.ui.Theme;
 import edu.hcmus.chat.user.service.ChatService;
 import edu.hcmus.chat.user.service.FriendService;
+import edu.hcmus.chat.user.service.SocketChatService;
 import edu.hcmus.chat.user.service.UserServiceFactory;
+import edu.hcmus.chat.user.session.SessionContext;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -11,6 +13,7 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -25,6 +28,8 @@ public class FriendManagementPanel extends JPanel {
     private final FriendService friendService;
     private final ChatService chatService;
     private Consumer<Integer> onChatRequested;
+    private SocketChatService socketChatService;
+    private Consumer<SocketChatService.DataChanged> dataChangedListener;
 
     private DefaultTableModel friendsTableModel;
     private DefaultTableModel requestsTableModel;
@@ -45,6 +50,29 @@ public class FriendManagementPanel extends JPanel {
         this.chatService = Objects.requireNonNull(chatService, "chatService");
         initUI();
         loadData();
+        if (chatService instanceof SocketChatService socketService) {
+            this.socketChatService = socketService;
+            this.dataChangedListener = changed -> {
+                if ("friend".equals(changed.scope()) && SessionContext.isOperational()) {
+                    SwingUtilities.invokeLater(this::loadData);
+                }
+            };
+            socketService.addDataChangedListener(dataChangedListener);
+        }
+    }
+
+    /** Unregisters the realtime listener; call when the hosting window closes. */
+    public void closeRealtimeUpdates() {
+        if (socketChatService != null && dataChangedListener != null) {
+            socketChatService.removeDataChangedListener(dataChangedListener);
+        }
+    }
+
+    /** Asks the server to push a friends-refresh event to online peers (best-effort). */
+    private void notifyFriendChanged() {
+        if (socketChatService != null) {
+            socketChatService.notifyDataChanged("friend", 0, List.of());
+        }
     }
 
     /** Callback that opens a conversation in the main chat screen; receives the opened/created conversationId. */
@@ -260,6 +288,7 @@ public class FriendManagementPanel extends JPanel {
             try {
                 if (friendService.acceptFriendRequest(requestId[0])) {
                     loadData();
+                    notifyFriendChanged();
                     showMessage( "Đã chấp nhận lời mời kết bạn!", "Thông báo", JOptionPane.INFORMATION_MESSAGE);
                 } else {
                     showMessage( "Không chấp nhận được lời mời kết bạn này.", "Lỗi", JOptionPane.ERROR_MESSAGE);
@@ -278,6 +307,7 @@ public class FriendManagementPanel extends JPanel {
             try {
                 if (friendService.rejectFriendRequest(requestId[0])) {
                     requestsTableModel.removeRow(selectedRow);
+                    notifyFriendChanged();
                     showMessage( "Đã từ chối lời mời kết bạn.", "Thông báo", JOptionPane.INFORMATION_MESSAGE);
                 } else {
                     showMessage( "Không từ chối được lời mời kết bạn này.", "Lỗi", JOptionPane.ERROR_MESSAGE);
@@ -323,6 +353,7 @@ public class FriendManagementPanel extends JPanel {
         String username = (String) searchResultsModel.getValueAt(selectedRow, 1);
         try {
             if (friendService.sendFriendRequest(username)) {
+                notifyFriendChanged();
                 showMessage( "Đã gửi lời mời kết bạn tới " + username, "Thành công", JOptionPane.INFORMATION_MESSAGE);
             } else {
                 showMessage(
@@ -344,6 +375,7 @@ public class FriendManagementPanel extends JPanel {
         try {
             if (friendService.removeFriend(userId)) {
                 model.removeRow(selectedRow);
+                notifyFriendChanged();
                 showMessage( "Đã hủy kết bạn với " + name, "Thông báo", JOptionPane.INFORMATION_MESSAGE);
             } else {
                 showMessage( "Không hủy được kết bạn với " + name + ".", "Lỗi", JOptionPane.ERROR_MESSAGE);
@@ -370,6 +402,7 @@ public class FriendManagementPanel extends JPanel {
         try {
             if (friendService.blockUser(id)) {
                 model.removeRow(selectedRow);
+                notifyFriendChanged();
                 showMessage( "Đã chặn người dùng " + name, "Thông báo", JOptionPane.INFORMATION_MESSAGE);
             } else {
                 showMessage( "Không chặn được người dùng " + name + ".", "Lỗi", JOptionPane.ERROR_MESSAGE);

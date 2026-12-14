@@ -24,6 +24,8 @@ import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -91,6 +93,7 @@ public class ChatMainPanel extends JPanel {
         initComponents();
         if (chatService instanceof SocketChatService socketChatService) {
             socketChatService.setOnMessageReceived(this::handleIncomingMessage);
+            socketChatService.addDataChangedListener(this::handleDataChanged);
         }
         loadConversations();
     }
@@ -152,6 +155,12 @@ public class ChatMainPanel extends JPanel {
                 selectConversationById(conversationId);
             });
             friendFrame.setContentPane(friendPanel);
+            friendFrame.addWindowListener(new WindowAdapter() {
+                @Override
+                public void windowClosed(WindowEvent e) {
+                    friendPanel.closeRealtimeUpdates();
+                }
+            });
             friendFrame.setVisible(true);
         });
 
@@ -394,6 +403,32 @@ public class ChatMainPanel extends JPanel {
             if (currentConversationId == conversationId) {
                 selectConversationById(conversationId);
             }
+        });
+    }
+
+    /**
+     * A non-message change was pushed (friend accepted, group membership or
+     * title changed, a conversation created for me, someone logged in):
+     * reload the conversation list and restore the open conversation,
+     * whose header/member count may also have changed.
+     */
+    private void handleDataChanged(SocketChatService.DataChanged changed) {
+        SwingUtilities.invokeLater(() -> {
+            int currentConversationId = currentActiveContact == null ? -1 : currentActiveContact.conversationId();
+            loadConversations();
+            if (currentConversationId <= 0) {
+                return;
+            }
+            if (changed.conversationId() == currentConversationId) {
+                for (int i = 0; i < contactListModel.getSize(); i++) {
+                    DummyContact fresh = contactListModel.getElementAt(i);
+                    if (fresh.conversationId() == currentConversationId) {
+                        selectConversation(fresh);
+                        return;
+                    }
+                }
+            }
+            selectConversationById(currentConversationId);
         });
     }
 

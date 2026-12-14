@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -162,6 +163,55 @@ class ChatSocketMySqlIntegrationTest {
                         aliceId, java.time.Instant.now().minus(java.time.Duration.ofMinutes(3))).stream()
                         .noneMatch(c -> c.name().equals("Socket encrypted group")),
                 "failed E2EE creation over socket must leave no group behind");
+    }
+
+    @Test
+    void dataChangedEventsReachPeersForFriendRelayAndGroupChanges() throws Exception {
+        int aliceId = createUser("Alice Events");
+        int bobId = createUser("Bob Events");
+        int carolId = createUser("Carol Events");
+
+        SocketChatService aliceClient = newClient();
+        SocketChatService bobClient = newClient();
+        clientAsBob(bobClient, bobId);
+
+        // Establish Bob's bound socket session so the server can push to him.
+        bobClient.getConversations(); // establishes the bound socket session
+        List<SocketChatService.DataChanged> bobEvents = new CopyOnWriteArrayList<>();
+        bobClient.addDataChangedListener(bobEvents::add);
+
+        // Friend relay: Alice's client relays a friends-changed ping through the server.
+        clientAsAlice(aliceClient, aliceId);
+        aliceClient.notifyDataChanged("friend", 0, List.of(bobId));
+        awaitCondition(() -> bobEvents.stream().anyMatch(e -> e.scope().equals("friend")),
+                "Bob phải nhận event làm mới bạn bè qua relay của Alice");
+
+        // Group broadcast: adding Carol must push a group event to existing members (Bob).
+        assertTrue(aliceClient.createGroup("Socket realtime group", List.of(bobId), false));
+        int groupId = new ChatDaoImplement().findConversationsByUserId(
+                        aliceId, java.time.Instant.now().minus(java.time.Duration.ofMinutes(3))).stream()
+                .filter(c -> c.name().equals("Socket realtime group"))
+                .findFirst().orElseThrow().conversationId();
+        createdConversationIds.add(groupId);
+        bobEvents.clear();
+
+        SessionContext.signIn(aliceId, usernamesById.get(aliceId), 203L);
+        assertTrue(aliceClient.addGroupMembers(groupId, List.of(carolId)));
+        awaitCondition(() -> bobEvents.stream()
+                        .anyMatch(e -> e.scope().equals("group") && e.conversationId() == groupId),
+                "Bob (thành viên hiện có) phải nhận event thay đổi nhóm khi Carol được thêm vào");
+    }
+
+    private static void awaitCondition(java.util.function.BooleanSupplier condition, String message)
+            throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 10_000;
+        while (System.currentTimeMillis() < deadline) {
+            if (condition.getAsBoolean()) {
+                return;
+            }
+            Thread.sleep(50);
+        }
+        assertTrue(condition.getAsBoolean(), message);
     }
 
     // ---------------------------------------------------------------- helpers
