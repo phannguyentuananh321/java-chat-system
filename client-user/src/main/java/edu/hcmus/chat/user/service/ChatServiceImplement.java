@@ -57,10 +57,10 @@ public class ChatServiceImplement implements ChatService {
     }
 
     @Override
-    public void sendMessage(int conversationId, String content) {
+    public boolean sendMessage(int conversationId, String content) {
         int currentUserId = requireCurrentUserId();
         if (content == null || content.trim().isEmpty()) {
-            return;
+            return false;
         }
         String trimmed = content.trim();
         if (encryptionSupport.isEncrypted(conversationId)) {
@@ -68,13 +68,12 @@ public class ChatServiceImplement implements ChatService {
             if (outbound == null) {
                 LOGGER.warning("Không mã hoá được tin nhắn cho hội thoại " + conversationId
                         + " (thiếu khoá nhóm), không gửi plaintext thay thế");
-                return;
+                return false;
             }
-            chatDao.insertEncryptedMessage(conversationId, currentUserId,
+            return chatDao.insertEncryptedMessage(conversationId, currentUserId,
                     outbound.payload().ciphertextBase64(), outbound.keyVersion(), outbound.payload().nonceBase64());
-            return;
         }
-        chatDao.insertMessage(conversationId, currentUserId, trimmed);
+        return chatDao.insertMessage(conversationId, currentUserId, trimmed);
     }
 
     @Override
@@ -148,10 +147,21 @@ public class ChatServiceImplement implements ChatService {
                     .filter(id -> encryptionSupport.isEncrypted(id)).toList();
             if (!encryptedIds.isEmpty()) {
                 hits.addAll(decryptFilterSearch(currentUserId, query, encryptedIds));
-                hits.sort(java.util.Comparator.comparingLong(MessageSearchHit::messageId).reversed());
-                if (hits.size() > 100) {
-                    hits = new java.util.ArrayList<>(hits.subList(0, 100));
+            }
+            // The DAO global path LIKE-matches ciphertext too: keep only hits
+            // whose decrypted content really contains the query, deduped by id.
+            String needle = query.trim().toLowerCase(java.util.Locale.ROOT);
+            var deduped = new java.util.LinkedHashMap<Long, MessageSearchHit>();
+            for (var hit : hits) {
+                if (hit.content() != null
+                        && hit.content().toLowerCase(java.util.Locale.ROOT).contains(needle)) {
+                    deduped.putIfAbsent(hit.messageId(), hit);
                 }
+            }
+            hits = new java.util.ArrayList<>(deduped.values());
+            hits.sort(java.util.Comparator.comparingLong(MessageSearchHit::messageId).reversed());
+            if (hits.size() > 100) {
+                hits = new java.util.ArrayList<>(hits.subList(0, 100));
             }
         }
         return hits;

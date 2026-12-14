@@ -25,7 +25,7 @@ public class MockChatService implements ChatService {
     }
 
     @Override
-    public void sendMessage(int conversationId, String content) {
+    public boolean sendMessage(int conversationId, String content) {
         String currentTime = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
         DummyUserData.DummyMessage newMsg = new DummyUserData.DummyMessage(
                 System.currentTimeMillis(),
@@ -36,6 +36,7 @@ public class MockChatService implements ChatService {
                 true
         );
         DummyUserData.addMessage(conversationId, newMsg);
+        return true;
     }
 
     @Override

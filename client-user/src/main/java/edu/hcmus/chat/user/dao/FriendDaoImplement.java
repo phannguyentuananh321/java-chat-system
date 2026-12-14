@@ -225,7 +225,8 @@ public class FriendDaoImplement implements FriendDao {
                 + "WHERE fr.request_id = ? AND fr.receiver_id = ? AND fr.status = 'PENDING' AND u.deleted_at IS NULL";
         String blockSql = "SELECT 1 FROM user_blocks WHERE (blocker_user_id = ? AND blocked_user_id = ?) "
                 + "OR (blocker_user_id = ? AND blocked_user_id = ?)";
-        String updateSql = "UPDATE friend_requests SET status = 'ACCEPTED', responded_at = CURRENT_TIMESTAMP WHERE request_id = ?";
+        String updateSql = "UPDATE friend_requests SET status = 'ACCEPTED', responded_at = CURRENT_TIMESTAMP "
+                + "WHERE request_id = ? AND status = 'PENDING'";
         String insertSql = "INSERT IGNORE INTO friendships (user_low_id, user_high_id) VALUES (?, ?)";
 
         try (Connection conn = DatabaseConnection.getConnection()) {
@@ -258,7 +259,11 @@ public class FriendDaoImplement implements FriendDao {
 
                 try (PreparedStatement updateStmt = conn.prepareStatement(updateSql)) {
                     updateStmt.setInt(1, requestId);
-                    updateStmt.executeUpdate();
+                    if (updateStmt.executeUpdate() != 1) {
+                        // Concurrent reject/accept won the race for this row.
+                        conn.rollback();
+                        return false;
+                    }
                 }
 
                 int lowId = Math.min(senderId, currentUserId);
@@ -380,6 +385,48 @@ public class FriendDaoImplement implements FriendDao {
             return true;
         }
         catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    @Override
+    public boolean blockUserAtomic(int blockerId, int blockedId) {
+        int lowId = Math.min(blockerId, blockedId);
+        int highId = Math.max(blockerId, blockedId);
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                try (PreparedStatement stmt = conn.prepareStatement(
+                        "DELETE FROM friendships WHERE user_low_id = ? AND user_high_id = ?")) {
+                    stmt.setInt(1, lowId);
+                    stmt.setInt(2, highId);
+                    stmt.executeUpdate();
+                }
+                try (PreparedStatement stmt = conn.prepareStatement(
+                        "UPDATE friend_requests SET status = 'REJECTED', responded_at = CURRENT_TIMESTAMP "
+                                + "WHERE status = 'PENDING' AND ((sender_id = ? AND receiver_id = ?) "
+                                + "OR (sender_id = ? AND receiver_id = ?))")) {
+                    stmt.setInt(1, blockerId);
+                    stmt.setInt(2, blockedId);
+                    stmt.setInt(3, blockedId);
+                    stmt.setInt(4, blockerId);
+                    stmt.executeUpdate();
+                }
+                try (PreparedStatement stmt = conn.prepareStatement(
+                        "INSERT IGNORE INTO user_blocks (blocker_user_id, blocked_user_id) VALUES (?, ?)")) {
+                    stmt.setInt(1, blockerId);
+                    stmt.setInt(2, blockedId);
+                    stmt.executeUpdate();
+                }
+                conn.commit();
+                return true;
+            } catch (SQLException e) {
+                conn.rollback();
+                e.printStackTrace();
+                return false;
+            }
+        } catch (SQLException e) {
             e.printStackTrace();
             return false;
         }

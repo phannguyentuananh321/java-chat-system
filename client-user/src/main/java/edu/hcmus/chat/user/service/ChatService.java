@@ -13,7 +13,12 @@ public interface ChatService {
 
     List<DummyUserData.DummyMessage> getMessages(int conversationId);
 
-    void sendMessage(int conversationId, String content);
+    /**
+     * Sends a message; returns false when the message was not stored
+     * (rejected membership, missing group key, DB failure) so the UI can
+     * keep the draft and tell the user instead of silently dropping it.
+     */
+    boolean sendMessage(int conversationId, String content);
 
     /**
      * Creates a group in the mode the user explicitly chose at creation time.

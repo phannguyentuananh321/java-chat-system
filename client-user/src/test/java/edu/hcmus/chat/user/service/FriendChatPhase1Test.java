@@ -231,6 +231,11 @@ class FriendChatPhase1Test {
         }
 
         @Override
+        public boolean blockUserAtomic(int blockerId, int blockedId) {
+            return true;
+        }
+
+        @Override
         public boolean cancelPendingRequestsBetween(int userId1, int userId2) {
             return true;
         }

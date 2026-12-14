@@ -262,10 +262,10 @@ public class SocketChatService implements ChatService {
     }
 
     @Override
-    public void sendMessage(int conversationId, String content) {
+    public boolean sendMessage(int conversationId, String content) {
         int userId = requireCurrentUserId();
         if (content == null || content.trim().isEmpty()) {
-            return;
+            return false;
         }
         if (ensureConnected(userId)) {
             try {
@@ -274,26 +274,28 @@ public class SocketChatService implements ChatService {
                     if (outbound == null) {
                         LOGGER.warning("Không mã hoá được tin nhắn cho hội thoại " + conversationId
                                 + " (thiếu khoá nhóm), không gửi plaintext thay thế");
-                        return;
+                        return false;
                     }
-                    client.send("/chat/send",
+                    return Boolean.TRUE.equals(client.send("/chat/send",
                             Map.of("conversationId", conversationId, "senderId", userId,
                                     "content", outbound.payload().ciphertextBase64(),
                                     "keyVersion", outbound.keyVersion(),
                                     "nonce", outbound.payload().nonceBase64()),
-                            Boolean.class);
-                } else {
-                    client.send("/chat/send",
-                            Map.of("conversationId", conversationId, "senderId", userId, "content", content.trim()),
-                            Boolean.class);
+                            Boolean.class));
                 }
-                return;
+                return Boolean.TRUE.equals(client.send("/chat/send",
+                        Map.of("conversationId", conversationId, "senderId", userId, "content", content.trim()),
+                        Boolean.class));
             } catch (Exception e) {
+                // The server may have committed before the ack was lost; falling
+                // back to JDBC here would duplicate the message. Report failure
+                // instead and let the user retry consciously.
                 logSocketFailure("gửi tin nhắn qua socket", e);
                 closeQuietlyLocked();
+                return false;
             }
         }
-        fallback.sendMessage(conversationId, content);
+        return fallback.sendMessage(conversationId, content);
     }
 
     @Override

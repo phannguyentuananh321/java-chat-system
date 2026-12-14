@@ -113,9 +113,7 @@ public class FriendServiceImplement implements FriendService {
         if (targetUserId == currentUserId) {
             return false;
         }
-        friendDao.deleteFriendship(currentUserId, targetUserId);
-        friendDao.cancelPendingRequestsBetween(currentUserId, targetUserId);
-        return friendDao.insertUserBlock(currentUserId, targetUserId);
+        return friendDao.blockUserAtomic(currentUserId, targetUserId);
     }
 
     @Override

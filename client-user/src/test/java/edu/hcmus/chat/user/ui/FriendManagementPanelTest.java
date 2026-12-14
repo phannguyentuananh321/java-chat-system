@@ -365,7 +365,8 @@ class FriendManagementPanelTest {
         }
 
         @Override
-        public void sendMessage(int conversationId, String content) {
+        public boolean sendMessage(int conversationId, String content) {
+            return true;
         }
 
         @Override

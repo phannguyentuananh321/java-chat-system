@@ -139,6 +139,7 @@ public class ChatDaoImplement implements ChatDao {
     JOIN conversation_members cm
             ON cm.conversation_id = m.conversation_id
         AND cm.user_id = ?
+        AND cm.left_at IS NULL
     WHERE m.conversation_id = ?
         AND (c.is_encrypted = FALSE OR m.sent_at >= cm.joined_at)
         AND (cm.left_at IS NULL OR m.sent_at <= cm.left_at)
@@ -509,7 +510,7 @@ public class ChatDaoImplement implements ChatDao {
                 FROM messages m
                 JOIN conversations c ON c.conversation_id = m.conversation_id
                 JOIN conversation_members cm
-                  ON cm.conversation_id = m.conversation_id AND cm.user_id = ?
+                  ON cm.conversation_id = m.conversation_id AND cm.user_id = ? AND cm.left_at IS NULL
                 JOIN users su ON su.user_id = m.sender_id
                 WHERE (? IS NULL OR m.conversation_id = ?)
                   AND m.content LIKE ?
@@ -677,6 +678,13 @@ public class ChatDaoImplement implements ChatDao {
                     members.add(id);
                 }
             }
+        }
+        var expectedKeyOwners = new java.util.HashSet<>(members);
+        expectedKeyOwners.add(creatorId);
+        if (wrappedKeyByUserId == null || !wrappedKeyByUserId.keySet().equals(expectedKeyOwners)) {
+            // Every member (creator included) must receive the group key;
+            // a crafted call omitting someone would strand them silently.
+            return false;
         }
         try (Connection conn = DatabaseConnection.getConnection()) {
             conn.setAutoCommit(false);

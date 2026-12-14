@@ -31,4 +31,7 @@ public interface FriendDao {
 
     /** Rejects every pending request between the pair, in both directions. */
     boolean cancelPendingRequestsBetween(int userId1, int userId2);
+
+    /** Atomically deletes the friendship, cancels pending requests both ways, and records the block. */
+    boolean blockUserAtomic(int blockerId, int blockedId);
 }

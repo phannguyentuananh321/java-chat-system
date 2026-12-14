@@ -260,10 +260,8 @@ class ChatDaoIntegrationTest {
 
         SessionContext.signIn(bobId, usernameById(bobId), 556L);
         var bobView = chatService.getMessages(groupId);
-        assertTrue(bobView.stream().anyMatch(m -> "hello encrypted world".equals(m.content())),
-                "Bob vẫn đọc được tin cũ trước khi bị xoá (khoá cũ đã có)");
-        assertTrue(bobView.stream().anyMatch(m -> "[Tin nhắn đã mã hoá]".equals(m.content())),
-                "tin mới sau xoay khoá phải không đọc được với Bob đã bị xoá");
+        assertTrue(bobView.isEmpty(),
+                "người bị xoá khỏi nhóm không còn đọc được bất kỳ tin nhắn nào của nhóm");
         assertFalse(chatService.removeGroupMember(groupId, aliceId),
                 "Bob không còn là admin/thành viên nên không xoá được ai nữa");
     }
@@ -526,9 +524,10 @@ class ChatDaoIntegrationTest {
         assertTrue(chatService.searchMessages("secretword", groupId).stream()
                         .anyMatch(h -> h.content().contains("secretword")),
                 "scoped search inside an E2EE group must match decrypted content");
-        assertTrue(chatService.searchMessages("secretword", null).stream()
-                        .anyMatch(h -> h.conversationId() == groupId && h.content().contains("secretword")),
-                "global search must also find E2EE group messages");
+        var globalHits = chatService.searchMessages("secretword", null);
+        assertEquals(1, globalHits.stream()
+                        .filter(h -> h.conversationId() == groupId && h.content().contains("secretword")).count(),
+                "global search must find the E2EE message exactly once (no DAO+ciphertext duplicate)");
     }
 
     @Test
