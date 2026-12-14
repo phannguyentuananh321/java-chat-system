@@ -196,6 +196,40 @@ class FriendDaoIntegrationTest {
     }
 
     @Test
+    void friendRequestCanBeResentAfterUnfriendAndAfterRejection() {
+        int alice = createUser("Resend Alice");
+        int bob = createUser("Resend Bob");
+        int carol = createUser("Resend Carol");
+
+        // Alice -> Bob, Bob accepts, Alice unfriends: sending again must work
+        // (no block was ever created, and the old ACCEPTED row must not block it).
+        assertTrue(friendDao.insertFriendRequest(alice, bob));
+        int firstRequestId = friendDao.findPendingRequestsByReceiverId(bob, null).get(0).requestId();
+        assertTrue(friendDao.acceptFriendRequest(firstRequestId, bob));
+        assertTrue(friendDao.deleteFriendship(alice, bob));
+
+        assertTrue(friendDao.insertFriendRequest(alice, bob),
+                "sau khi huỷ kết bạn phải gửi lại lời mời được");
+        assertFalse(friendDao.insertFriendRequest(alice, bob),
+                "lời mời đang chờ thì không gửi trùng lần hai");
+        int resentRequestId = friendDao.findPendingRequestsByReceiverId(bob, null).get(0).requestId();
+        assertEquals(firstRequestId, resentRequestId,
+                "dòng lời mời của cặp có thứ tự được kích hoạt lại thay vì tạo mới");
+        assertTrue(friendDao.acceptFriendRequest(resentRequestId, bob));
+        assertTrue(friendDao.findFriendsByUserId(alice, Instant.now().minus(Duration.ofMinutes(3)), null).stream()
+                .anyMatch(f -> f.userId() == bob), "chấp nhận lần hai phải thành bạn bè trở lại");
+
+        // Carol -> Alice, Alice rejects: Carol can send again afterwards.
+        assertTrue(friendDao.insertFriendRequest(carol, alice));
+        int carolRequestId = friendDao.findPendingRequestsByReceiverId(alice, null).get(0).requestId();
+        assertTrue(friendDao.rejectFriendRequest(carolRequestId, alice));
+        assertTrue(friendDao.insertFriendRequest(carol, alice),
+                "bị từ chối vẫn phải gửi lại được lời mời");
+        assertEquals(carolRequestId,
+                friendDao.findPendingRequestsByReceiverId(alice, null).get(0).requestId());
+    }
+
+    @Test
     void concurrentDirectConversationCreatesOnlyOneAndNonMemberCannotPost() throws Exception {
         int alice = createUser("Alice");
         int bob = createUser("Bob");

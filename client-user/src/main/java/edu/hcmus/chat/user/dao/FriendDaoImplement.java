@@ -170,6 +170,9 @@ public class FriendDaoImplement implements FriendDao {
         // Guard inside the SQL itself: sending is rejected when either block direction
         // exists, when the two users are already friends, or a pending request already exists
         // in the same direction (avoids duplicates from races/double UI submits).
+        // friend_requests is unique per ordered pair regardless of status, so a previous
+        // ACCEPTED (after unfriending) or REJECTED row for the same pair is reactivated
+        // to PENDING instead of inserting a second row that would hit the unique key.
         String sql = """
                 INSERT INTO friend_requests (sender_id, receiver_id, status)
                 SELECT ?, ?, 'PENDING'
@@ -186,6 +189,10 @@ public class FriendDaoImplement implements FriendDao {
                     SELECT 1 FROM friend_requests fr
                     WHERE fr.sender_id = ? AND fr.receiver_id = ? AND fr.status = 'PENDING'
                 )
+                ON DUPLICATE KEY UPDATE
+                    status = 'PENDING',
+                    responded_at = NULL,
+                    created_at = CURRENT_TIMESTAMP
                 """;
         try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setInt(1, senderId);
