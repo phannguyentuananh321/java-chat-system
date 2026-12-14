@@ -28,4 +28,7 @@ public interface FriendDao {
     List<DummyFriend> findBlockedUsersByUserId(int blockerId, Instant onlineSince, String nameFilter);
 
     boolean deleteUserBlock(int blockerId, int blockedId);
+
+    /** Rejects every pending request between the pair, in both directions. */
+    boolean cancelPendingRequestsBetween(int userId1, int userId2);
 }

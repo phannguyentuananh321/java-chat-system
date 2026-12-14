@@ -183,8 +183,25 @@ class FriendDaoIntegrationTest {
         assertTrue(spamReportDao.hasMessageFromUserInSharedConversation(reporter, reported),
                 "a message in a shared group counts as report evidence");
         assertTrue(spamReportDao.insertReport(reporter, reported));
+        assertFalse(spamReportDao.insertReport(reporter, reported),
+                "a second OPEN report for the same pair must not be inserted");
         assertFalse(spamReportDao.hasMessageFromUserInSharedConversation(reporter, silent),
                 "a group member who never sent anything still cannot be reported");
+
+        // Plain group: a message sent before the reporter joined is visible
+        // history now, so it counts as evidence (picker and DAO agree).
+        int lateReporter = createUser("Late Reporter");
+        int earlySpammer = createUser("Early Spammer");
+        assertTrue(chatDao.createGroupConversation("Plain prejoin group", earlySpammer, List.of(silent)));
+        int plainGroupId = chatDao.findConversationsByUserId(
+                        earlySpammer, Instant.now().minus(Duration.ofMinutes(3))).stream()
+                .filter(c -> c.name().equals("Plain prejoin group"))
+                .findFirst().orElseThrow().conversationId();
+        createdConversationIds.add(plainGroupId);
+        assertTrue(chatDao.insertMessage(plainGroupId, earlySpammer, "early plain spam"));
+        assertTrue(chatDao.addGroupMembers(plainGroupId, earlySpammer, List.of(lateReporter), java.util.Map.of()));
+        assertTrue(spamReportDao.hasMessageFromUserInSharedConversation(lateReporter, earlySpammer),
+                "plain-group pre-join messages are visible history and valid evidence");
     }
 
     @Test
@@ -278,6 +295,43 @@ class FriendDaoIntegrationTest {
 
         assertTrue(friendDao.insertFriendRequest(bob, alice),
                 "sau khi gỡ chặn, hai bên kết bạn lại từ đầu được");
+    }
+
+    @Test
+    void blockingCancelsPendingRequestsAndAcceptAfterBlockFails() throws Exception {
+        int alice = createUser("Guard Alice");
+        int bob = createUser("Guard Bob");
+
+        assertTrue(friendDao.insertFriendRequest(bob, alice));
+        int requestId = friendDao.findPendingRequestsByReceiverId(alice, null).get(0).requestId();
+
+        // Service-level block sequence: unfriend + cancel pendings + insert block.
+        friendDao.deleteFriendship(alice, bob);
+        assertTrue(friendDao.cancelPendingRequestsBetween(alice, bob));
+        assertTrue(friendDao.insertUserBlock(alice, bob));
+        assertTrue(friendDao.findPendingRequestsByReceiverId(alice, null).isEmpty(),
+                "blocking must clear the blocked sender's pending request from the list");
+        assertFalse(friendDao.acceptFriendRequest(requestId, alice),
+                "a cancelled (rejected) request can no longer be accepted");
+
+        // Legacy row: a pending request that somehow exists while blocked
+        // must be hidden from the list and must not be acceptable.
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            execute(connection,
+                    "UPDATE friend_requests SET status = 'PENDING', responded_at = NULL "
+                            + "WHERE sender_id = ? AND receiver_id = ?", bob, alice);
+        }
+        assertTrue(friendDao.findPendingRequestsByReceiverId(alice, null).isEmpty(),
+                "pending requests from a blocked sender stay hidden");
+        assertFalse(friendDao.acceptFriendRequest(requestId, alice),
+                "accept must be refused while a block exists in either direction");
+        assertFalse(friendDao.findFriendsByUserId(
+                        alice, Instant.now().minus(Duration.ofMinutes(3)), null).stream()
+                .anyMatch(f -> f.userId() == bob));
+
+        assertTrue(friendDao.deleteUserBlock(alice, bob));
+        assertTrue(friendDao.acceptFriendRequest(requestId, alice),
+                "after unblocking, the still-pending request can be accepted again");
     }
 
     @Test

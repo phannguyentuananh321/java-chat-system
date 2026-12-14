@@ -229,6 +229,11 @@ class FriendChatPhase1Test {
         public boolean deleteUserBlock(int blockerId, int blockedId) {
             return true;
         }
+
+        @Override
+        public boolean cancelPendingRequestsBetween(int userId1, int userId2) {
+            return true;
+        }
     }
 
     private static final class FakeSpamReportDao implements SpamReportDao {

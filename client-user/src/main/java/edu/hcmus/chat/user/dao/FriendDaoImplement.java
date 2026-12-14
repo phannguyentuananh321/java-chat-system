@@ -71,6 +71,10 @@ public class FriendDaoImplement implements FriendDao {
         FROM friend_requests fr
         JOIN users u ON u.user_id = fr.sender_id
         WHERE fr.receiver_id = ? AND fr.status = 'PENDING' AND u.deleted_at IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM user_blocks b
+            WHERE b.blocker_user_id = fr.receiver_id AND b.blocked_user_id = fr.sender_id
+          )
           AND (u.username LIKE ? OR u.full_name LIKE ?)
         ORDER BY fr.created_at DESC
         """;
@@ -217,7 +221,10 @@ public class FriendDaoImplement implements FriendDao {
 
     @Override
     public boolean acceptFriendRequest(int requestId, int currentUserId) {
-        String findSql = "SELECT sender_id FROM friend_requests WHERE request_id = ? AND receiver_id = ? AND status = 'PENDING'";
+        String findSql = "SELECT fr.sender_id FROM friend_requests fr JOIN users u ON u.user_id = fr.sender_id "
+                + "WHERE fr.request_id = ? AND fr.receiver_id = ? AND fr.status = 'PENDING' AND u.deleted_at IS NULL";
+        String blockSql = "SELECT 1 FROM user_blocks WHERE (blocker_user_id = ? AND blocked_user_id = ?) "
+                + "OR (blocker_user_id = ? AND blocked_user_id = ?)";
         String updateSql = "UPDATE friend_requests SET status = 'ACCEPTED', responded_at = CURRENT_TIMESTAMP WHERE request_id = ?";
         String insertSql = "INSERT IGNORE INTO friendships (user_low_id, user_high_id) VALUES (?, ?)";
 
@@ -234,6 +241,19 @@ public class FriendDaoImplement implements FriendDao {
                         return false;
                     }
                     senderId = rs.getInt("sender_id");
+                }
+
+                try (PreparedStatement blockStmt = conn.prepareStatement(blockSql)) {
+                    blockStmt.setInt(1, currentUserId);
+                    blockStmt.setInt(2, senderId);
+                    blockStmt.setInt(3, senderId);
+                    blockStmt.setInt(4, currentUserId);
+                    try (ResultSet blockRs = blockStmt.executeQuery()) {
+                        if (blockRs.next()) {
+                            conn.rollback();
+                            return false;
+                        }
+                    }
                 }
 
                 try (PreparedStatement updateStmt = conn.prepareStatement(updateSql)) {
@@ -340,6 +360,24 @@ public class FriendDaoImplement implements FriendDao {
             stmt.setInt(1, blockerId);
             stmt.setInt(2, blockedId);
             return stmt.executeUpdate() > 0;
+        }
+        catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    @Override
+    public boolean cancelPendingRequestsBetween(int userId1, int userId2) {
+        String sql = "UPDATE friend_requests SET status = 'REJECTED', responded_at = CURRENT_TIMESTAMP "
+                + "WHERE status = 'PENDING' AND ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))";
+        try (Connection conn = DatabaseConnection.getConnection(); PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, userId1);
+            stmt.setInt(2, userId2);
+            stmt.setInt(3, userId2);
+            stmt.setInt(4, userId1);
+            stmt.executeUpdate();
+            return true;
         }
         catch (SQLException e) {
             e.printStackTrace();

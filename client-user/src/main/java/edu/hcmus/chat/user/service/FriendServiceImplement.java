@@ -114,6 +114,7 @@ public class FriendServiceImplement implements FriendService {
             return false;
         }
         friendDao.deleteFriendship(currentUserId, targetUserId);
+        friendDao.cancelPendingRequestsBetween(currentUserId, targetUserId);
         return friendDao.insertUserBlock(currentUserId, targetUserId);
     }
 
