@@ -72,6 +72,24 @@ public class ChatServiceImplement implements ChatService {
     }
 
     @Override
+    public boolean clearHistory(int conversationId) {
+        return chatDao.clearHistory(conversationId, requireCurrentUserId());
+    }
+
+    @Override
+    public boolean deleteMessages(int conversationId, List<Long> messageIds) {
+        return chatDao.deleteSelectedMessages(conversationId, requireCurrentUserId(), messageIds);
+    }
+
+    @Override
+    public List<MessageSearchHit> searchMessages(String query, Integer conversationId) {
+        if (query == null || query.trim().isEmpty()) {
+            return List.of();
+        }
+        return chatDao.searchMessages(requireCurrentUserId(), query, conversationId);
+    }
+
+    @Override
     public int createOrOpenDirectConversation(int otherUserId) {
         int currentUserId = requireCurrentUserId();
         if (otherUserId == currentUserId) {

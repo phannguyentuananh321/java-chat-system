@@ -1,5 +1,6 @@
 package edu.hcmus.chat.user.dao;
 
+import edu.hcmus.chat.user.service.ChatService;
 import edu.hcmus.chat.user.ui.DummyUserData.DummyContact;
 import edu.hcmus.chat.user.ui.DummyUserData.DummyMessage;
 
@@ -18,4 +19,12 @@ public interface ChatDao {
      *         khoản không tồn tại/đã bị xoá hoặc hai người trùng nhau
      */
     int createOrOpenDirectConversation(int userAId, int userBId);
+
+    List<Integer> findMemberUserIds(int conversationId);
+
+    boolean clearHistory(int conversationId, int userId);
+
+    boolean deleteSelectedMessages(int conversationId, int userId, List<Long> messageIds);
+
+    List<ChatService.MessageSearchHit> searchMessages(int userId, String query, Integer conversationId);
 }

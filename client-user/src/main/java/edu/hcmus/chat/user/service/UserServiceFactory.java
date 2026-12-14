@@ -15,7 +15,7 @@ public final class UserServiceFactory {
     public static final boolean USE_MOCK_DATA = true;
 
     private static final AuthService AUTH_SERVICE = new AuthServiceImplement();
-    private static final ChatService CHAT_SERVICE = new ChatServiceImplement();
+    private static final ChatService CHAT_SERVICE = new SocketChatService();
     private static final FriendService FRIEND_SERVICE = new FriendServiceImplement();
     private static final UserProfileService PROFILE_SERVICE = new UserProfileServiceImplement();
 

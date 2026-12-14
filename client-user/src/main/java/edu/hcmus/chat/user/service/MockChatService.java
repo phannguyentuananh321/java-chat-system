@@ -47,4 +47,19 @@ public class MockChatService implements ChatService {
     public int createOrOpenDirectConversation(int otherUserId) {
         return 1;
     }
+
+    @Override
+    public boolean clearHistory(int conversationId) {
+        return true;
+    }
+
+    @Override
+    public boolean deleteMessages(int conversationId, List<Long> messageIds) {
+        return true;
+    }
+
+    @Override
+    public List<MessageSearchHit> searchMessages(String query, Integer conversationId) {
+        return List.of();
+    }
 }

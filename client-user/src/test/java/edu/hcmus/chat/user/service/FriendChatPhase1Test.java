@@ -281,5 +281,26 @@ class FriendChatPhase1Test {
             return 42;
         }
 
+        @Override
+        public java.util.List<Integer> findMemberUserIds(int conversationId) {
+            return List.of(lastDirectUserA.get(), lastDirectUserB.get());
+        }
+
+        @Override
+        public boolean clearHistory(int conversationId, int userId) {
+            return true;
+        }
+
+        @Override
+        public boolean deleteSelectedMessages(int conversationId, int userId, List<Long> messageIds) {
+            return true;
+        }
+
+        @Override
+        public java.util.List<edu.hcmus.chat.user.service.ChatService.MessageSearchHit> searchMessages(
+                int userId, String query, Integer conversationId) {
+            return List.of();
+        }
+
     }
 }

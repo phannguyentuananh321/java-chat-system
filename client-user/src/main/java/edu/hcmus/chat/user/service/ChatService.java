@@ -25,4 +25,29 @@ public interface ChatService {
      * @throws IllegalStateException nếu phiên đăng nhập chưa được xác minh
      */
     int createOrOpenDirectConversation(int otherUserId);
+
+    /** Xoá toàn bộ lịch sử hiển thị của hội thoại đối với người dùng hiện tại. */
+    boolean clearHistory(int conversationId);
+
+    /** Xoá các tin nhắn được chọn khỏi tầm nhìn của người dùng hiện tại. */
+    boolean deleteMessages(int conversationId, List<Long> messageIds);
+
+    /**
+     * Tìm chuỗi trong các tin nhắn người dùng hiện tại nhìn thấy được.
+     *
+     * @param conversationId null để tìm trên tất cả hội thoại
+     */
+    List<MessageSearchHit> searchMessages(String query, Integer conversationId);
+
+    record MessageSearchHit(
+            int conversationId,
+            String conversationName,
+            long messageId,
+            int senderId,
+            String senderName,
+            String content,
+            String timestamp,
+            boolean isMe
+    ) {
+    }
 }

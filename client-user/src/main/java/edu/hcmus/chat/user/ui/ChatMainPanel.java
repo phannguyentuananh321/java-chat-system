@@ -3,6 +3,7 @@ package edu.hcmus.chat.user.ui;
 import edu.hcmus.chat.common.ui.Theme;
 import edu.hcmus.chat.user.service.ChatService;
 import edu.hcmus.chat.user.service.FriendService;
+import edu.hcmus.chat.user.service.SocketChatService;
 import edu.hcmus.chat.user.service.UserServiceFactory;
 import edu.hcmus.chat.user.ui.components.ChatBubblePanel;
 import edu.hcmus.chat.user.ui.components.ConversationListCellRenderer;
@@ -13,8 +14,15 @@ import javax.swing.*;
 import javax.swing.border.CompoundBorder;
 import javax.swing.border.EmptyBorder;
 import javax.swing.border.LineBorder;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Màn hình: Khung chat chính (Phân hệ Người dùng).
@@ -31,6 +39,8 @@ public class ChatMainPanel extends JPanel {
     private final FriendService friendService = UserServiceFactory.getFriendService();
 
     private JButton reportSpamButton;
+    private JButton selectToggleButton;
+    private JButton deleteSelectedButton;
 
     private DefaultListModel<DummyContact> contactListModel;
     private JList<DummyContact> contactList;
@@ -40,11 +50,20 @@ public class ChatMainPanel extends JPanel {
     private JPanel messageListContainer;
     private JScrollPane messageScrollPane;
     private JTextField messageInputField;
+    private JTextField messageSearchField;
+    private JTextField conversationSearchField;
 
     private DummyContact currentActiveContact;
+    private final List<DummyContact> allConversations = new ArrayList<>();
+    private final Set<Long> selectedMessageIds = new LinkedHashSet<>();
+    private boolean selectionMode;
+    private ChatBubblePanel highlightedBubble;
 
     public ChatMainPanel() {
         initComponents();
+        if (chatService instanceof SocketChatService socketChatService) {
+            socketChatService.setOnMessageReceived(this::handleIncomingMessage);
+        }
         loadConversations();
     }
 
@@ -113,12 +132,36 @@ public class ChatMainPanel extends JPanel {
         topPanel.add(appTitle, BorderLayout.WEST);
         topPanel.add(headerButtons, BorderLayout.EAST);
 
-        // Ô tìm kiếm cuộc trò chuyện
-        JTextField searchField = new JTextField();
-        searchField.setFont(Theme.FONT_REGULAR);
-        searchField.putClientProperty("JTextField.placeholderText", "Tìm kiếm bạn bè, nhóm...");
-        searchField.putClientProperty("JTextField.showClearButton", true);
-        topPanel.add(searchField, BorderLayout.SOUTH);
+        // Ô lọc cuộc trò chuyện theo tên + nút tìm tin nhắn trên mọi hội thoại
+        conversationSearchField = new JTextField();
+        conversationSearchField.setFont(Theme.FONT_REGULAR);
+        conversationSearchField.putClientProperty("JTextField.placeholderText", "Tìm kiếm bạn bè, nhóm...");
+        conversationSearchField.putClientProperty("JTextField.showClearButton", true);
+        conversationSearchField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                applyConversationFilter();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                applyConversationFilter();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                applyConversationFilter();
+            }
+        });
+
+        JButton btnGlobalSearch = Theme.createSecondaryButton("Tìm tin nhắn (tất cả)");
+        btnGlobalSearch.addActionListener(e -> searchAllConversations());
+
+        JPanel searchArea = new JPanel(new BorderLayout(0, 6));
+        searchArea.setOpaque(false);
+        searchArea.add(conversationSearchField, BorderLayout.CENTER);
+        searchArea.add(btnGlobalSearch, BorderLayout.SOUTH);
+        topPanel.add(searchArea, BorderLayout.SOUTH);
 
         sidebar.add(topPanel, BorderLayout.NORTH);
 
@@ -148,8 +191,8 @@ public class ChatMainPanel extends JPanel {
         chatPanel.setBackground(Theme.BG_MAIN);
 
         // 1. Header cuộc trò chuyện đang mở (NORTH)
-        JPanel chatHeader = new JPanel(new BorderLayout(10, 0));
-        chatHeader.setPreferredSize(new Dimension(0, 60));
+        JPanel chatHeader = new JPanel(new BorderLayout(10, 6));
+        chatHeader.setPreferredSize(new Dimension(0, 96));
         chatHeader.setBackground(Theme.BG_SURFACE);
         chatHeader.setBorder(new CompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER_COLOR),
@@ -174,7 +217,34 @@ public class ChatMainPanel extends JPanel {
         reportSpamButton = Theme.createSecondaryButton("Báo cáo spam");
         reportSpamButton.addActionListener(e -> handleReportSpam());
         reportSpamButton.setVisible(false);
-        chatHeader.add(reportSpamButton, BorderLayout.EAST);
+
+        JPanel headerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        headerActions.setOpaque(false);
+        selectToggleButton = Theme.createSecondaryButton("Chọn tin nhắn");
+        selectToggleButton.setEnabled(false);
+        selectToggleButton.addActionListener(e -> toggleSelectionMode());
+        deleteSelectedButton = Theme.createSecondaryButton("Xóa đã chọn");
+        deleteSelectedButton.setEnabled(false);
+        deleteSelectedButton.addActionListener(e -> handleDeleteSelectedMessages());
+        headerActions.add(selectToggleButton);
+        headerActions.add(deleteSelectedButton);
+        headerActions.add(reportSpamButton);
+        chatHeader.add(headerActions, BorderLayout.EAST);
+
+        JPanel chatTools = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        chatTools.setOpaque(false);
+        messageSearchField = new JTextField();
+        messageSearchField.setFont(Theme.FONT_REGULAR);
+        messageSearchField.setPreferredSize(new Dimension(220, 28));
+        messageSearchField.putClientProperty("JTextField.placeholderText", "Tìm chuỗi trong đoạn chat này...");
+        JButton btnSearchInChat = Theme.createSecondaryButton("Tìm trong đoạn chat");
+        btnSearchInChat.addActionListener(e -> searchInCurrentConversation());
+        JButton btnClearHistory = Theme.createSecondaryButton("Xóa lịch sử");
+        btnClearHistory.addActionListener(e -> handleClearHistory());
+        chatTools.add(messageSearchField);
+        chatTools.add(btnSearchInChat);
+        chatTools.add(btnClearHistory);
+        chatHeader.add(chatTools, BorderLayout.SOUTH);
 
         chatPanel.add(chatHeader, BorderLayout.NORTH);
 
@@ -214,22 +284,46 @@ public class ChatMainPanel extends JPanel {
     }
 
     private void loadConversations() {
-        contactListModel.clear();
         List<DummyContact> conversations;
         try {
             conversations = chatService.getConversations();
         } catch (IllegalStateException e) {
+            allConversations.clear();
+            contactListModel.clear();
             activeChatStatusLabel.setText("Chưa xác minh phiên đăng nhập");
             activeChatStatusLabel.setForeground(Theme.DANGER_COLOR);
             return;
         }
-        for (DummyContact c : conversations) {
-            contactListModel.addElement(c);
-        }
+        allConversations.clear();
+        allConversations.addAll(conversations);
+        applyConversationFilter();
+    }
 
-        if (!contactListModel.isEmpty()) {
+    private void applyConversationFilter() {
+        String query = conversationSearchField == null ? "" : conversationSearchField.getText().trim().toLowerCase();
+        contactListModel.clear();
+        for (DummyContact contact : allConversations) {
+            if (query.isEmpty() || contact.name().toLowerCase().contains(query)) {
+                contactListModel.addElement(contact);
+            }
+        }
+        if (!contactListModel.isEmpty() && contactList != null) {
             contactList.setSelectedIndex(0);
         }
+    }
+
+    /** Tin nhắn mới tới qua socket: tải lại danh sách và nạp lại hội thoại đang mở nếu đúng hội thoại đó. */
+    private void handleIncomingMessage(int conversationId) {
+        if (conversationId <= 0) {
+            return;
+        }
+        SwingUtilities.invokeLater(() -> {
+            int currentConversationId = currentActiveContact == null ? -1 : currentActiveContact.conversationId();
+            loadConversations();
+            if (currentConversationId == conversationId) {
+                selectConversationById(conversationId);
+            }
+        });
     }
 
     private void selectConversationById(int conversationId) {
@@ -244,6 +338,20 @@ public class ChatMainPanel extends JPanel {
 
     private void selectConversation(DummyContact contact) {
         this.currentActiveContact = contact;
+        selectedMessageIds.clear();
+        selectionMode = false;
+        if (highlightedBubble != null) {
+            highlightedBubble.setHighlighted(false);
+            highlightedBubble = null;
+        }
+        if (selectToggleButton != null) {
+            selectToggleButton.setEnabled(true);
+            selectToggleButton.setText("Chọn tin nhắn");
+        }
+        if (deleteSelectedButton != null) {
+            deleteSelectedButton.setEnabled(false);
+            deleteSelectedButton.setText("Xóa đã chọn");
+        }
         activeChatTitleLabel.setText(contact.name());
 
         if (contact.isGroup()) {
@@ -278,11 +386,13 @@ public class ChatMainPanel extends JPanel {
         }
         for (DummyMessage msg : messages) {
             ChatBubblePanel bubble = new ChatBubblePanel(
+                    msg.messageId(),
                     msg.senderName(),
                     msg.content(),
                     msg.timestamp(),
                     msg.isMe()
             );
+            bubble.setSelectable(false, this::toggleMessageSelection);
             messageListContainer.add(bubble);
         }
 
@@ -293,6 +403,195 @@ public class ChatMainPanel extends JPanel {
         SwingUtilities.invokeLater(() -> {
             JScrollBar vertical = messageScrollPane.getVerticalScrollBar();
             vertical.setValue(vertical.getMaximum());
+        });
+    }
+
+    private void toggleSelectionMode() {
+        selectionMode = !selectionMode;
+        selectedMessageIds.clear();
+        forEachBubble(bubble -> {
+            bubble.setSelectable(selectionMode, this::toggleMessageSelection);
+            bubble.setSelectedVisual(false);
+        });
+        selectToggleButton.setText(selectionMode ? "Hủy chọn" : "Chọn tin nhắn");
+        updateDeleteSelectedButton();
+    }
+
+    private void toggleMessageSelection(long messageId) {
+        if (!selectionMode) {
+            return;
+        }
+        if (!selectedMessageIds.remove(messageId)) {
+            selectedMessageIds.add(messageId);
+        }
+        updateDeleteSelectedButton();
+    }
+
+    private void updateDeleteSelectedButton() {
+        if (deleteSelectedButton == null) {
+            return;
+        }
+        boolean hasSelection = !selectedMessageIds.isEmpty();
+        deleteSelectedButton.setEnabled(selectionMode && hasSelection);
+        deleteSelectedButton.setText(hasSelection
+                ? "Xóa đã chọn (" + selectedMessageIds.size() + ")"
+                : "Xóa đã chọn");
+    }
+
+    private void forEachBubble(java.util.function.Consumer<ChatBubblePanel> action) {
+        for (Component component : messageListContainer.getComponents()) {
+            if (component instanceof ChatBubblePanel bubble) {
+                action.accept(bubble);
+            }
+        }
+    }
+
+    private void handleDeleteSelectedMessages() {
+        if (currentActiveContact == null || selectedMessageIds.isEmpty()) {
+            return;
+        }
+        int confirm = JOptionPane.showConfirmDialog(this,
+                "Bạn có chắc muốn xóa " + selectedMessageIds.size() + " tin nhắn đã chọn khỏi lịch sử của mình?",
+                "Xác nhận xóa", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (confirm != JOptionPane.YES_OPTION) {
+            return;
+        }
+        try {
+            boolean deleted = chatService.deleteMessages(
+                    currentActiveContact.conversationId(), List.copyOf(selectedMessageIds));
+            if (deleted) {
+                JOptionPane.showMessageDialog(this, "Đã xóa các tin nhắn đã chọn.", "Thông báo", JOptionPane.INFORMATION_MESSAGE);
+                selectConversation(currentActiveContact);
+            } else {
+                JOptionPane.showMessageDialog(this, "Không xóa được các tin nhắn đã chọn.", "Lỗi", JOptionPane.ERROR_MESSAGE);
+            }
+        } catch (IllegalStateException e) {
+            activeChatStatusLabel.setText("Chưa xác minh phiên đăng nhập");
+            activeChatStatusLabel.setForeground(Theme.DANGER_COLOR);
+        }
+    }
+
+    private void handleClearHistory() {
+        if (currentActiveContact == null) {
+            return;
+        }
+        int confirm = JOptionPane.showConfirmDialog(this,
+                "Toàn bộ lịch sử của hội thoại này sẽ bị ẩn khỏi tầm nhìn của bạn. Tiếp tục?",
+                "Xác nhận xóa lịch sử", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (confirm != JOptionPane.YES_OPTION) {
+            return;
+        }
+        try {
+            boolean cleared = chatService.clearHistory(currentActiveContact.conversationId());
+            if (cleared) {
+                int conversationId = currentActiveContact.conversationId();
+                loadConversations();
+                selectConversationById(conversationId);
+                JOptionPane.showMessageDialog(this, "Đã xóa lịch sử hội thoại.", "Thông báo", JOptionPane.INFORMATION_MESSAGE);
+            } else {
+                JOptionPane.showMessageDialog(this, "Không xóa được lịch sử hội thoại.", "Lỗi", JOptionPane.ERROR_MESSAGE);
+            }
+        } catch (IllegalStateException e) {
+            activeChatStatusLabel.setText("Chưa xác minh phiên đăng nhập");
+            activeChatStatusLabel.setForeground(Theme.DANGER_COLOR);
+        }
+    }
+
+    private void searchInCurrentConversation() {
+        if (currentActiveContact == null) {
+            return;
+        }
+        String query = messageSearchField.getText().trim();
+        if (query.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "Vui lòng nhập chuỗi cần tìm trong đoạn chat.", "Thông báo", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        doSearch(query, currentActiveContact.conversationId());
+    }
+
+    private void searchAllConversations() {
+        String query = JOptionPane.showInputDialog(this, "Nhập chuỗi cần tìm trên tất cả hội thoại:");
+        if (query == null || query.trim().isEmpty()) {
+            return;
+        }
+        doSearch(query.trim(), null);
+    }
+
+    private void doSearch(String query, Integer conversationId) {
+        List<ChatService.MessageSearchHit> hits;
+        try {
+            hits = chatService.searchMessages(query, conversationId);
+        } catch (IllegalStateException e) {
+            activeChatStatusLabel.setText("Chưa xác minh phiên đăng nhập");
+            activeChatStatusLabel.setForeground(Theme.DANGER_COLOR);
+            return;
+        }
+        showSearchResults(hits);
+    }
+
+    private void showSearchResults(List<ChatService.MessageSearchHit> hits) {
+        if (hits.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "Không tìm thấy tin nhắn phù hợp.", "Thông báo", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        DefaultListModel<String> model = new DefaultListModel<>();
+        for (ChatService.MessageSearchHit hit : hits) {
+            String preview = hit.content().length() > 80 ? hit.content().substring(0, 80) + "..." : hit.content();
+            model.addElement(hit.conversationName() + " • " + hit.senderName() + " [" + hit.timestamp() + "]: " + preview);
+        }
+        JList<String> resultsList = new JList<>(model);
+        resultsList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+
+        JDialog dialog = new JDialog((Frame) SwingUtilities.getWindowAncestor(this), "Kết quả tìm kiếm", true);
+        JButton goButton = Theme.createPrimaryButton("Đi đến tin nhắn");
+        Runnable navigate = () -> {
+            int selected = resultsList.getSelectedIndex();
+            if (selected >= 0) {
+                ChatService.MessageSearchHit hit = hits.get(selected);
+                dialog.dispose();
+                navigateToHit(hit);
+            }
+        };
+        goButton.addActionListener(e -> navigate.run());
+        resultsList.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2) {
+                    navigate.run();
+                }
+            }
+        });
+        dialog.setLayout(new BorderLayout(10, 10));
+        dialog.add(new JScrollPane(resultsList), BorderLayout.CENTER);
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        buttons.add(goButton);
+        dialog.add(buttons, BorderLayout.SOUTH);
+        dialog.setSize(640, 380);
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+    }
+
+    private void navigateToHit(ChatService.MessageSearchHit hit) {
+        if (conversationSearchField != null) {
+            conversationSearchField.setText("");
+        }
+        loadConversations();
+        selectConversationById(hit.conversationId());
+        SwingUtilities.invokeLater(() -> highlightMessage(hit.messageId()));
+    }
+
+    private void highlightMessage(long messageId) {
+        if (highlightedBubble != null) {
+            highlightedBubble.setHighlighted(false);
+            highlightedBubble = null;
+        }
+        forEachBubble(bubble -> {
+            if (bubble.getMessageId() == messageId) {
+                bubble.setHighlighted(true);
+                highlightedBubble = bubble;
+                bubble.scrollRectToVisible(new Rectangle(
+                        bubble.getX(), bubble.getY(), bubble.getWidth(), bubble.getHeight()));
+            }
         });
     }
 

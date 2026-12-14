@@ -7,6 +7,9 @@ import javax.swing.border.CompoundBorder;
 import javax.swing.border.EmptyBorder;
 import javax.swing.border.LineBorder;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.util.function.Consumer;
 
 /**
  * Thành phần hiển thị một bong bóng tin nhắn (Chat Bubble).
@@ -14,13 +17,29 @@ import java.awt.*;
  */
 public class ChatBubblePanel extends JPanel {
 
+    private static final Color SELECTED_BACKGROUND = new Color(255, 224, 130);
+    private static final Color HIGHLIGHTED_BACKGROUND = new Color(198, 239, 206);
+
+    private final long messageId;
+    private final JPanel bubbleContainer;
+    private final Color originalBackground;
+    private boolean selectable;
+    private boolean selected;
+    private boolean highlighted;
+    private Consumer<Long> onSelectionToggle = id -> { };
+
     public ChatBubblePanel(String senderName, String messageContent, String time, boolean isMe) {
+        this(0L, senderName, messageContent, time, isMe);
+    }
+
+    public ChatBubblePanel(long messageId, String senderName, String messageContent, String time, boolean isMe) {
+        this.messageId = messageId;
         setLayout(new BorderLayout());
         setOpaque(false);
         setBorder(new EmptyBorder(4, 10, 4, 10));
 
         // Khung chứa nội dung tin nhắn (Bong bóng)
-        JPanel bubbleContainer = new JPanel();
+        bubbleContainer = new JPanel();
         bubbleContainer.setLayout(new BoxLayout(bubbleContainer, BoxLayout.Y_AXIS));
         bubbleContainer.setOpaque(true);
 
@@ -72,6 +91,20 @@ public class ChatBubblePanel extends JPanel {
 
         bubbleContainer.add(Box.createVerticalStrut(2));
         bubbleContainer.add(timeLabel);
+        originalBackground = bubbleContainer.getBackground();
+
+        MouseAdapter toggleOnClick = new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (selectable) {
+                    selected = !selected;
+                    refreshBackground();
+                    onSelectionToggle.accept(messageId);
+                }
+            }
+        };
+        bubbleContainer.addMouseListener(toggleOnClick);
+        messageArea.addMouseListener(toggleOnClick);
 
         // Căn chỉnh vị trí Trái / Phải
         JPanel alignmentPanel = new JPanel(new FlowLayout(isMe ? FlowLayout.RIGHT : FlowLayout.LEFT, 0, 0));
@@ -79,5 +112,44 @@ public class ChatBubblePanel extends JPanel {
         alignmentPanel.add(bubbleContainer);
 
         add(alignmentPanel, BorderLayout.CENTER);
+    }
+
+    public long getMessageId() {
+        return messageId;
+    }
+
+    public void setSelectable(boolean selectable, Consumer<Long> onToggle) {
+        this.selectable = selectable;
+        if (onToggle != null) {
+            this.onSelectionToggle = onToggle;
+        }
+        if (!selectable) {
+            selected = false;
+            refreshBackground();
+        }
+    }
+
+    public boolean isSelected() {
+        return selected;
+    }
+
+    public void setSelectedVisual(boolean selected) {
+        this.selected = selected;
+        refreshBackground();
+    }
+
+    public void setHighlighted(boolean highlighted) {
+        this.highlighted = highlighted;
+        refreshBackground();
+    }
+
+    private void refreshBackground() {
+        if (selected) {
+            bubbleContainer.setBackground(SELECTED_BACKGROUND);
+        } else if (highlighted) {
+            bubbleContainer.setBackground(HIGHLIGHTED_BACKGROUND);
+        } else {
+            bubbleContainer.setBackground(originalBackground);
+        }
     }
 }

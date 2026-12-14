@@ -1,0 +1,168 @@
+package edu.hcmus.chat.user.service;
+
+import edu.hcmus.chat.common.model.AccountStatus;
+import edu.hcmus.chat.common.model.GenderType;
+import edu.hcmus.chat.common.model.User;
+import edu.hcmus.chat.common.model.UserRole;
+import edu.hcmus.chat.user.dao.ChatDaoImplement;
+import edu.hcmus.chat.user.dao.DatabaseConnection;
+import edu.hcmus.chat.user.dao.UserDao;
+import edu.hcmus.chat.user.dao.UserDaoImplement;
+import edu.hcmus.chat.user.socket.ChatSocketServer;
+import edu.hcmus.chat.user.session.SessionContext;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Integration test realtime qua TCP socket thật: hai {@link SocketChatService}
+ * kết nối tới {@link ChatSocketServer} chạy trong cùng tiến trình test
+ * (cổng ephemeral), dùng chung MariaDB qua các DAO hiện có. Kiểm chứng
+ * người nhận online nhận event tức thì và người nhận offline thấy tin khi
+ * kết nối lại. Chỉ chạy khi {@code CHAT_IT_DB=true}.
+ */
+class ChatSocketMySqlIntegrationTest {
+
+    private final UserDao userDao = new UserDaoImplement();
+
+    private final List<Integer> createdUserIds = new ArrayList<>();
+    private final List<Integer> createdConversationIds = new ArrayList<>();
+    private final List<SocketChatService> clients = new ArrayList<>();
+    private ChatSocketServer server;
+    private int counter;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        Assumptions.assumeTrue("true".equalsIgnoreCase(System.getenv("CHAT_IT_DB")),
+                "Bỏ qua integration test: đặt CHAT_IT_DB=true để chạy");
+        SessionContext.signOut();
+        server = new ChatSocketServer(new ChatDaoImplement());
+        server.start();
+    }
+
+    @AfterEach
+    void tearDown() {
+        clients.forEach(SocketChatService::close);
+        clients.clear();
+        if (server != null) {
+            server.close();
+        }
+        SessionContext.signOut();
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            for (int conversationId : createdConversationIds) {
+                execute(connection, "DELETE FROM conversations WHERE conversation_id = ?", conversationId);
+            }
+            for (int userId : createdUserIds) {
+                execute(connection, "DELETE FROM user_sessions WHERE user_id = ?", userId);
+                execute(connection, "DELETE FROM users WHERE user_id = ?", userId);
+            }
+        } catch (SQLException e) {
+            throw new AssertionError("Không dọn được dữ liệu integration test", e);
+        }
+    }
+
+    @Test
+    void realtimeMessageReachesOnlineRecipientAndOfflineRecipientOnReconnect() throws Exception {
+        int aliceId = createUser("Alice Socket");
+        int bobId = createUser("Bob Socket");
+
+        SocketChatService aliceClient = newClient();
+        SocketChatService bobClient = newClient();
+
+        clientAsAlice(aliceClient, aliceId);
+        int conversationId = aliceClient.createOrOpenDirectConversation(bobId);
+        assertTrue(conversationId > 0);
+        createdConversationIds.add(conversationId);
+
+        clientAsBob(bobClient, bobId);
+        assertEquals(conversationId, bobClient.createOrOpenDirectConversation(aliceId));
+
+        CountDownLatch realtimeReceived = new CountDownLatch(1);
+        AtomicInteger receivedConversationId = new AtomicInteger(-1);
+        bobClient.setOnMessageReceived(id -> {
+            receivedConversationId.set(id);
+            realtimeReceived.countDown();
+        });
+
+        // Kích hoạt kết nối + kênh event của Bob trước khi Alice gửi.
+        assertTrue(bobClient.getConversations().stream()
+                .anyMatch(c -> c.conversationId() == conversationId));
+
+        SessionContext.signIn(aliceId, "alice_socket", 101L);
+        aliceClient.sendMessage(conversationId, "hello realtime");
+
+        assertTrue(realtimeReceived.await(10, TimeUnit.SECONDS),
+                "Bob (đang online) phải nhận event chat.message qua socket");
+        assertEquals(conversationId, receivedConversationId.get());
+
+        SessionContext.signIn(bobId, "bob_socket", 102L);
+        assertTrue(bobClient.getMessages(conversationId).stream()
+                .anyMatch(m -> "hello realtime".equals(m.content())),
+                "Bob đọc được tin vừa nhận qua đường socket");
+
+        // Bob ngắt kết nối (offline); Alice gửi tiếp; Bob nối lại bằng client mới phải thấy tin cũ.
+        bobClient.close();
+        SessionContext.signIn(aliceId, "alice_socket", 103L);
+        aliceClient.sendMessage(conversationId, "hello offline");
+
+        SocketChatService bobReconnect = newClient();
+        SessionContext.signIn(bobId, "bob_socket", 104L);
+        assertTrue(bobReconnect.getMessages(conversationId).stream()
+                .anyMatch(m -> "hello offline".equals(m.content())),
+                "tin gửi lúc offline phải được giao khi Bob kết nối lại");
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private SocketChatService newClient() {
+        SocketChatService service = new SocketChatService(
+                "127.0.0.1", server.port(), new ChatServiceImplement());
+        clients.add(service);
+        return service;
+    }
+
+    private static void clientAsAlice(SocketChatService service, int userId) {
+        SessionContext.signIn(userId, "alice_socket", 201L);
+    }
+
+    private static void clientAsBob(SocketChatService service, int userId) {
+        SessionContext.signIn(userId, "bob_socket", 202L);
+    }
+
+    private int createUser(String fullName) {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 10)
+                + (counter++);
+        String username = "itsock_" + suffix;
+        String email = "itsock_" + suffix + "@example.com";
+        userDao.insertUser(new User(0, username, fullName, email, "",
+                        LocalDate.of(2000, 1, 1), GenderType.OTHER, AccountStatus.ACTIVE, UserRole.USER),
+                "$2a$04$integrationtesthash000000000000000000000000000000");
+        int userId = userDao.findByUsername(username).orElseThrow().userId();
+        createdUserIds.add(userId);
+        return userId;
+    }
+
+    private static void execute(Connection connection, String sql, int... parameters) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            for (int i = 0; i < parameters.length; i++) {
+                statement.setInt(i + 1, parameters[i]);
+            }
+            statement.executeUpdate();
+        }
+    }
+}
