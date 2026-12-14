@@ -388,7 +388,8 @@ public class ChatMainPanel extends JPanel {
         selectionBar.setBorder(new CompoundBorder(
                 BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.BORDER_COLOR),
                 new EmptyBorder(6, 20, 6, 20)));
-        selectionCountLabel = new JLabel("Chế độ chọn nhiều tin nhắn: bấm vào từng tin để chọn/bỏ chọn");
+        selectionCountLabel = new JLabel("Chế độ chọn nhiều tin nhắn:");
+        selectionCountLabel.setToolTipText("Bấm vào từng tin nhắn để chọn/bỏ chọn, rồi bấm Xóa các tin đã chọn");
         selectionCountLabel.setFont(Theme.FONT_REGULAR);
         selectionBar.add(selectionCountLabel, BorderLayout.WEST);
         deleteSelectedButton = Theme.createSecondaryButton("Xóa các tin đã chọn");
@@ -704,7 +705,7 @@ public class ChatMainPanel extends JPanel {
         }
         int count = selectedMessageIds.size();
         selectionCountLabel.setText(count == 0
-                ? "Chế độ chọn nhiều tin nhắn: bấm vào từng tin để chọn/bỏ chọn"
+                ? "Chế độ chọn nhiều tin nhắn:"
                 : "Đã chọn " + count + " tin nhắn");
         deleteSelectedButton.setEnabled(selectionMode && count > 0);
     }
