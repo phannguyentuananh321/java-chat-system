@@ -71,6 +71,9 @@ Table users {
   date_of_birth date
   gender gender_type
 
+  // Phiên bản dòng: optimistic locking khi sửa hồ sơ (migration 002)
+  version int [not null, default: 0]
+
   account_status account_status [not null, default: 'ACTIVE']
   role user_role [not null, default: 'USER']
 
@@ -167,13 +170,27 @@ Table user_sessions {
 
 
 // ==========================================
-// [REMOVED] password_reset_tokens
-// Đề yêu cầu "random mật khẩu và gửi email" -> không cần token.
-// Quy trình: random mật khẩu -> hash -> lưu password_hash
-//            -> must_change_password = true -> gửi email.
-// (Nếu muốn làm bản an toàn hơn dạng link đặt lại mật khẩu như một
-//  tính năng làm thêm thì khôi phục bảng này.)
+// 2b. PASSWORD_RESET_REQUESTS
+// Mật khẩu tạm chờ kích hoạt: chỉ lưu BCrypt hash, gửi chính mật khẩu
+// đó qua email; chỉ kích hoạt sau khi SMTP chấp nhận. Dòng lịch sử
+// giữ 24 giờ để đếm giới hạn 5 yêu cầu/giờ (yêu cầu chờ sống 15 phút).
 // ==========================================
+
+Table password_reset_requests {
+  request_id bigint [pk, increment]
+  user_id int [not null, ref: > users.user_id]
+  pending_password_hash varchar(255) [not null]
+  requested_at timestamp [not null, default: `now()`]
+  expires_at timestamp [not null]
+  consumed_at timestamp
+
+  indexes {
+    (user_id, requested_at)
+    (expires_at)
+  }
+
+  Note: 'CSDL chỉ lưu BCrypt hash của mật khẩu tạm đang chờ kích hoạt, không lưu mật khẩu dạng rõ.'
+}
 
 
 // ==========================================
@@ -191,8 +208,8 @@ Table conversations {
 
   // [NEW] Chat 1-1: lưu cặp user (low < high). Unique => mỗi cặp chỉ có
   // đúng 1 cuộc trò chuyện. Luôn NULL với GROUP.
-  direct_user_low_id int [ref: > users.user_id]
-  direct_user_high_id int [ref: > users.user_id]
+  direct_user_low_id int
+  direct_user_high_id int
 
   // [NEW] Nhóm mã hóa: chọn khi tạo nhóm, không đổi sau đó.
   is_encrypted boolean [not null, default: false]
@@ -436,7 +453,7 @@ Table spam_reports {
 
   created_at timestamp [not null, default: `now()`]
 
-  handled_by_user_id int [ref: > users.user_id]
+  handled_by_user_id int
   handled_at timestamp
 
   indexes {
@@ -490,7 +507,13 @@ Ref: messages.(conversation_id, sender_id) > conversation_members.(conversation_
 
 Ref: message_deletions.message_id > messages.message_id [delete: cascade]
 
-Ref: spam_reports.related_message_id > messages.message_id [delete: set null]
+// Khóa ngoại nullable dùng toán tử < khai báo từ phía cha (phía "nhiều" được phép NULL,
+// tránh cảnh báo NOT NULL của toán tử >): cặp direct_user_* chỉ có ở chat 1-1,
+// related_message_id/handled_by_user_id là tuỳ chọn của báo cáo spam.
+Ref: users.user_id < conversations.direct_user_low_id
+Ref: users.user_id < conversations.direct_user_high_id
+Ref: users.user_id < spam_reports.handled_by_user_id
+Ref: messages.message_id < spam_reports.related_message_id [delete: set null]
 
 Ref: conversation_member_keys.(conversation_id, user_id) > conversation_members.(conversation_id, user_id) [delete: cascade]
 
