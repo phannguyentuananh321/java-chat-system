@@ -208,8 +208,8 @@ Table conversations {
 
   // [NEW] Chat 1-1: lưu cặp user (low < high). Unique => mỗi cặp chỉ có
   // đúng 1 cuộc trò chuyện. Luôn NULL với GROUP.
-  direct_user_low_id int
-  direct_user_high_id int
+  direct_user_low_id int [ref: > users.user_id]
+  direct_user_high_id int [ref: > users.user_id]
 
   // [NEW] Nhóm mã hóa: chọn khi tạo nhóm, không đổi sau đó.
   is_encrypted boolean [not null, default: false]
@@ -453,7 +453,7 @@ Table spam_reports {
 
   created_at timestamp [not null, default: `now()`]
 
-  handled_by_user_id int
+  handled_by_user_id int [ref: > users.user_id]
   handled_at timestamp
 
   indexes {
@@ -507,13 +507,12 @@ Ref: messages.(conversation_id, sender_id) > conversation_members.(conversation_
 
 Ref: message_deletions.message_id > messages.message_id [delete: cascade]
 
-// Khóa ngoại nullable dùng toán tử < khai báo từ phía cha (phía "nhiều" được phép NULL,
-// tránh cảnh báo NOT NULL của toán tử >): cặp direct_user_* chỉ có ở chat 1-1,
-// related_message_id/handled_by_user_id là tuỳ chọn của báo cáo spam.
-Ref: users.user_id < conversations.direct_user_low_id
-Ref: users.user_id < conversations.direct_user_high_id
-Ref: users.user_id < spam_reports.handled_by_user_id
-Ref: messages.message_id < spam_reports.related_message_id [delete: set null]
+// Lưu ý: direct_user_* (chỉ có ở chat 1-1) và related_message_id/handled_by_user_id
+// (tuỳ chọn của báo cáo spam) cố ý NULLABLE trong schema.sql. DBML không có toán tử
+// cho quan hệ tuỳ chọn, và dbdiagram.io cảnh báo NOT NULL cho cả < lẫn >; giữ toán tử >
+// đúng bản chất quan hệ và chấp nhận cảnh báo lint này (không đánh dấu not null trong
+// DBML vì sẽ sai lệch với schema.sql). Cảnh báo không ảnh hưởng hình ERD xuất ra.
+Ref: spam_reports.related_message_id > messages.message_id [delete: set null]
 
 Ref: conversation_member_keys.(conversation_id, user_id) > conversation_members.(conversation_id, user_id) [delete: cascade]
 
