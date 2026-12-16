@@ -1,19 +1,23 @@
 package edu.hcmus.chat.user.ui;
 
 import edu.hcmus.chat.common.ui.Theme;
+import edu.hcmus.chat.user.session.SessionContext;
 
 import javax.swing.*;
 
 /**
- * Runner chạy độc lập cho FriendManagementPanel.
- * Kích thước chuẩn 1000x650 để kiểm thử và chụp ảnh màn hình báo cáo.
- * Người phụ trách: Thành viên B (Người dùng).
+ * Standalone runner for FriendManagementPanel.
+ * Standard 1000x650 size for testing and report screenshots.
+ * Owner: Member B (User subsystem).
  */
 public class FriendManagementPanelDemo {
 
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> {
             Theme.install();
+            // The demo bypasses the login screen: establish the sample account's session
+            // `nguyenvana` (user_id = 2 in seed_data.sql) as if just logged in.
+            SessionContext.signIn(2, "nguyenvana", 2L);
 
             JFrame frame = new JFrame("Demo - Quản lý bạn bè & Lời mời kết bạn (Người dùng)");
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);

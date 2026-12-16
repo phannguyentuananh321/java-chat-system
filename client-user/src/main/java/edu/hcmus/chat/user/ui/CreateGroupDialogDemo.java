@@ -5,8 +5,8 @@ import edu.hcmus.chat.common.ui.Theme;
 import javax.swing.*;
 
 /**
- * Runner chạy độc lập kiểm thử CreateGroupDialog để chụp ảnh màn hình báo cáo.
- * Người phụ trách: Thành viên B (Người dùng).
+ * Standalone runner to test CreateGroupDialog and capture report screenshots.
+ * Owner: Member B (User subsystem).
  */
 public class CreateGroupDialogDemo {
 

@@ -84,6 +84,56 @@ Sau lệnh trên, các file JAR thực thi sẽ được tạo ra tại:
 - `client-admin/target/admin.jar`
 - `client-user/target/user.jar`
 
+### 3.3. Yêu cầu trước khi chạy (CSDL)
+
+Ứng dụng người dùng cần **MariaDB/MySQL đang chạy** với cấu hình mặc định
+`jdbc:mysql://localhost:3306/chat_system` (xem `DatabaseConnection.java`):
+
+1. Tạo database `chat_system` và import schema hiện hành:
+   ```sql
+   CREATE DATABASE chat_system CHARACTER SET utf8mb4;
+   ```
+   ```bash
+   mysql -u root -p chat_system < script/schema.sql
+   ```
+   Các file trong `script/migrations/` chỉ dùng để nâng cấp cơ sở dữ liệu cũ (001→003), không cần chạy khi cài mới từ `schema.sql`. Trên PowerShell dùng `Get-Content script\schema.sql | & "C:\xampp\mysql\bin\mysql.exe" -u root chat_system` thay cho cú pháp `<` của bash. Lưu ý chạy lại `schema.sql` sẽ xoá toàn bộ dữ liệu cũ trong các bảng ứng dụng.
+2. **Dữ liệu mẫu (tuỳ chọn):** import `script/seed_data.sql` để có ngay tài khoản demo (ví dụ `nguyenvana` / `tranthib` / `lequangc`, mật khẩu `password123`). Seed chỉ chạy một lần trên DB trống — chạy lại khi đã có dữ liệu sẽ lỗi trùng khoá. Không import seed vẫn dùng được: tự đăng ký tài khoản trong ứng dụng.
+3. **Cấu hình kết nối khác mặc định:** sao chép `config.properties.example` thành `config.properties` đặt ở thư mục làm việc khi chạy jar và sửa `db.url` / `db.username` / `db.password` — hoặc đặt biến môi trường `CHAT_DB_URL` / `CHAT_DB_USERNAME` / `CHAT_DB_PASSWORD` (biến môi trường ghi đè file). Không đặt gì thì dùng mặc định `localhost:3306`, user `root`, mật khẩu rỗng.
+
+### 3.4. Chạy chat server realtime và client
+
+Tin nhắn thời gian thực (mục 11.1) đi qua **tiến trình chat server** riêng
+(`ChatSocketServer`, cổng mặc định **19090**). Quy trình đúng gồm 3 cửa sổ terminal:
+
+1. **Terminal 1 — server** (giữ cửa sổ này mở trong lúc demo; cần MariaDB ở mục 3.3):
+   ```powershell
+   java -cp client-user\target\user.jar edu.hcmus.chat.user.socket.ChatServerMain
+   ```
+   Thấy dòng `Chat server listening on port 19090` là đạt.
+   *(Đừng chạy `mvn -am exec:java` từ thư mục gốc cho server: plugin exec sẽ chạy ở module cha trước và báo `ClassNotFoundException`.)*
+2. **Terminal 2 và 3 — hai client:**
+   ```bash
+   java -jar client-user/target/user.jar
+   ```
+   Đăng nhập hai tài khoản khác nhau, nhắn qua lại: phía nhận cập nhật ngay nhờ event `chat.message` do server bắn xuống.
+
+> **Nếu không chạy server thì sao?** Ứng dụng **không sập**: client tự chuyển sang đọc/ghi CSDL trực tiếp (JDBC). Chat vẫn lưu và xem được lịch sử, nhưng **không có đẩy realtime** — tin của phía bên kia chỉ hiện khi tải lại hội thoại, gửi một tin, hoặc đăng nhập lại. Vì vậy khi demo/chấm mục realtime, hãy chạy server ở Terminal 1 như trên.
+
+**Tiện lợi trên một máy:** cửa sổ người dùng sẽ tự thử mở server nhúng trên cổng 19090 nếu cổng còn trống, nên mở hai cửa sổ client là đã có realtime mà không cần Terminal 1 (cửa sổ mở trước giữ server; đóng cửa sổ đó thì server nhúng dừng). Nếu cổng đã có server riêng chạy, client tự nối vào server đó. Tắt server nhúng bằng biến `CHAT_EMBEDDED_SERVER=false`. Ngoài tin nhắn, server còn phát event làm mới khi lời mời kết bạn/bạn bè thay đổi, khi thành viên hoặc tên nhóm thay đổi, và khi có người đăng nhập — các cửa sổ đang mở tự tải lại danh sách mà không cần đóng/mở lại thủ công (khi không có server, client dùng JDBC trực tiếp và chỉ làm mới ở các thao tác của người dùng).
+
+### 3.5. Biến môi trường (tuỳ chọn)
+
+Đặt biến trong terminal sẽ chạy ứng dụng (PowerShell: `$env:TÊN_BIẾN = "giá trị"`, hoặc `setx TÊN_BIẾN "giá trị"` rồi mở lại terminal). Không commit giá trị thật vào repo.
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `CHAT_DB_URL` / `CHAT_DB_USERNAME` / `CHAT_DB_PASSWORD` | file `config.properties`, rồi mặc định localhost/root/rỗng | Ghi đè cấu hình kết nối CSDL của cả server lẫn client (xem mục 3.3) |
+| `GROQ_API_KEY` | — (chưa cấu hình) | Khoá Groq cho chức năng AI (mục 11.8); trống thì hai nút AI bị vô hiệu hoá, chat vẫn bình thường |
+| `GROQ_MODEL` | `openai/gpt-oss-20b` | Model Groq thay thế khi model mặc định không khả dụng với khoá |
+| `CHAT_SERVER_HOST` / `CHAT_SERVER_PORT` | `127.0.0.1` / `19090` | Địa chỉ server chat mà client nối tới (và server nhúng lắng nghe) |
+| `CHAT_EMBEDDED_SERVER` | bật | Đặt `false` để tắt server nhúng trong cửa sổ người dùng |
+| `CHAT_ENV`, `CHAT_SMTP_*` | dev (outbox) | Gửi email đặt lại mật khẩu qua SMTP thật khi `CHAT_ENV=production` kèm `CHAT_SMTP_HOST/PORT/USERNAME/PASSWORD/FROM/SECURITY` |
+
 ---
 
 ## 4. Hướng dẫn chạy thử giao diện và các bản Demo

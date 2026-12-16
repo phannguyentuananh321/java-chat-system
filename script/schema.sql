@@ -24,6 +24,8 @@ DROP TABLE IF EXISTS message_deletions;
 DROP TABLE IF EXISTS messages;
 DROP TABLE IF EXISTS conversation_members;
 DROP TABLE IF EXISTS conversations;
+DROP TABLE IF EXISTS password_reset_requests;
+DROP TABLE IF EXISTS password_reset_tokens;
 DROP TABLE IF EXISTS user_sessions;
 DROP TABLE IF EXISTS users;
 
@@ -42,6 +44,7 @@ CREATE TABLE users (
     address VARCHAR(255) NULL,
     date_of_birth DATE NULL,
     gender ENUM('MALE', 'FEMALE', 'OTHER') NULL,
+    version INT NOT NULL DEFAULT 0 COMMENT 'Phiên bản dòng, dùng optimistic locking khi sửa hồ sơ',
     account_status ENUM('ACTIVE', 'LOCKED') NOT NULL DEFAULT 'ACTIVE',
     role ENUM('USER', 'ADMIN') NOT NULL DEFAULT 'USER',
     public_key TEXT NULL COMMENT 'Khóa công khai RSA/ECDH để trao đổi khóa mã hóa nhóm',
@@ -70,6 +73,26 @@ CREATE TABLE user_sessions (
     INDEX idx_sessions_login (login_at),
     INDEX idx_sessions_user_presence (user_id, logout_at, last_seen_at),
     INDEX idx_sessions_cleanup (logout_at, last_seen_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ============================================================================
+-- 2b. BẢNG PASSWORD_RESET_REQUESTS (Yêu cầu khởi tạo mật khẩu + lịch sử yêu cầu)
+--     CSDL chỉ lưu BCrypt hash của mật khẩu tạm đang chờ kích hoạt, không lưu
+--     mật khẩu dạng rõ. Dòng lịch sử được giữ 24 giờ
+--     (xem SessionPolicy.RESET_HISTORY_RETENTION) dù yêu cầu chờ chỉ sống
+--     15 phút, để bộ đếm 5 yêu cầu/giờ luôn đủ dữ liệu.
+-- ============================================================================
+CREATE TABLE password_reset_requests (
+    request_id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    pending_password_hash VARCHAR(255) NOT NULL COMMENT 'BCrypt hash của mật khẩu tạm đang chờ kích hoạt',
+    requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMP NOT NULL,
+    consumed_at TIMESTAMP NULL COMMENT 'Thời điểm kích hoạt hoặc bị vô hiệu hoá',
+
+    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE,
+    INDEX idx_reset_requests_user_requested (user_id, requested_at),
+    INDEX idx_reset_requests_expires (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ============================================================================

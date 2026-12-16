@@ -6,7 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Hiện thực FriendService dùng dữ liệu mẫu cho Phiên bản 1.
+ * Sample-data FriendService implementation for Version 1.
  */
 public class MockFriendService implements FriendService {
 
@@ -41,7 +41,42 @@ public class MockFriendService implements FriendService {
     }
 
     @Override
+    public List<DummyUserData.DummyFriend> getFriends(String nameFilter) {
+        return getFriends();
+    }
+
+    @Override
+    public List<DummyUserData.DummyFriend> getOnlineFriends(String nameFilter) {
+        return getFriends();
+    }
+
+    @Override
+    public List<DummyUserData.DummyFriend> searchUsers(String query) {
+        return getFriends();
+    }
+
+    @Override
+    public List<DummyUserData.DummyFriendRequest> getFriendRequests(String nameFilter) {
+        return getFriendRequests();
+    }
+
+    @Override
     public boolean blockUser(int targetUserId) {
+        return true;
+    }
+
+    @Override
+    public java.util.List<DummyUserData.DummyFriend> getBlockedUsers(String nameFilter) {
+        return java.util.List.of();
+    }
+
+    @Override
+    public boolean unblockUser(int targetUserId) {
+        return true;
+    }
+
+    @Override
+    public boolean reportSpam(int reportedUserId) {
         return true;
     }
 }
