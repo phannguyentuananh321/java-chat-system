@@ -1,8 +1,10 @@
 package edu.hcmus.chat.admin.service;
 
+import edu.hcmus.chat.admin.dao.CountComparison;
 import edu.hcmus.chat.admin.dao.StatisticsDao;
 import edu.hcmus.chat.admin.dao.UserDao;
 import edu.hcmus.chat.admin.dao.UserSortOrder;
+import edu.hcmus.chat.admin.model.FriendCountRecord;
 import edu.hcmus.chat.common.model.User;
 
 import java.sql.SQLException;
@@ -38,6 +40,20 @@ public class StatisticsService {
         AdminInput.checkRange(from, to);
         try {
             return userDao.findNewUsers(from.atStartOfDay(), to.plusDays(1).atStartOfDay(), keyword, sortOrder);
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    /**
+     * Users with their direct friend count and the count including friends of
+     * friends (requirement 7). countText may be empty: then there is no count filter.
+     */
+    public List<FriendCountRecord> getFriendCounts(String keyword, CountComparison comparison, String countText,
+                                                   UserSortOrder sortOrder) throws ServiceException {
+        Integer count = AdminInput.parseCount(countText);
+        try {
+            return statisticsDao.findFriendCounts(keyword, comparison, count, sortOrder);
         } catch (SQLException e) {
             throw ServiceException.databaseError(e);
         }
