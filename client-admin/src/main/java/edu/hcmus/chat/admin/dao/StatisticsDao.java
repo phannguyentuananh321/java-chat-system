@@ -1,6 +1,7 @@
 package edu.hcmus.chat.admin.dao;
 
 import edu.hcmus.chat.admin.model.FriendCountRecord;
+import edu.hcmus.chat.admin.model.UserActivityRecord;
 import edu.hcmus.chat.common.model.UserRole;
 
 import java.sql.Connection;
@@ -109,6 +110,99 @@ public class StatisticsDao {
             }
             return rows;
         }
+    }
+
+    /**
+     * Users who did something inside a time range, with three numbers each (requirement 8).
+     * A user is listed when at least one of the three numbers is above 0.
+     *
+     * Three named steps, one per number, each grouped by user:
+     * - opens: logins started in the range
+     * - direct_chats: different chat partners in 1-1 chats where the user sent a message;
+     *   the partner is whichever side of the (low id, high id) pair is not the sender
+     * - group_chats: different groups where the user sent a message
+     *
+     * @param from       start of the range, included
+     * @param before     end of the range, not included
+     * @param comparison how to compare the app open count; ignored when count is null
+     * @param count      the number to compare with; null = no count filter
+     */
+    public List<UserActivityRecord> findUserActivity(LocalDateTime from, LocalDateTime before, String keyword,
+                                                     CountComparison comparison, Integer count,
+                                                     UserSortOrder sortOrder) throws SQLException {
+        StringBuilder sql = new StringBuilder(
+                "WITH opens AS ("
+                        + " SELECT user_id, COUNT(*) AS total FROM user_sessions"
+                        + " WHERE login_at >= ? AND login_at < ?"
+                        + " GROUP BY user_id"
+                        + "), direct_chats AS ("
+                        + " SELECT m.sender_id AS user_id,"
+                        + " COUNT(DISTINCT IF(c.direct_user_low_id = m.sender_id,"
+                        + " c.direct_user_high_id, c.direct_user_low_id)) AS total"
+                        + " FROM messages m JOIN conversations c ON c.conversation_id = m.conversation_id"
+                        + " WHERE c.conversation_type = 'DIRECT' AND m.sent_at >= ? AND m.sent_at < ?"
+                        + " GROUP BY m.sender_id"
+                        + "), group_chats AS ("
+                        + " SELECT m.sender_id AS user_id, COUNT(DISTINCT m.conversation_id) AS total"
+                        + " FROM messages m JOIN conversations c ON c.conversation_id = m.conversation_id"
+                        + " WHERE c.conversation_type = 'GROUP' AND m.sent_at >= ? AND m.sent_at < ?"
+                        + " GROUP BY m.sender_id"
+                        + ") "
+                        + "SELECT u.user_id, u.username, u.full_name, u.created_at,"
+                        + " COALESCE(o.total, 0) AS app_opens,"
+                        + " COALESCE(d.total, 0) AS chatted_with,"
+                        + " COALESCE(g.total, 0) AS chatted_groups "
+                        + "FROM users u "
+                        + "LEFT JOIN opens o ON o.user_id = u.user_id "
+                        + "LEFT JOIN direct_chats d ON d.user_id = u.user_id "
+                        + "LEFT JOIN group_chats g ON g.user_id = u.user_id "
+                        + "WHERE u.deleted_at IS NULL AND u.role = ?"
+                        + " AND (o.total IS NOT NULL OR d.total IS NOT NULL OR g.total IS NOT NULL)");
+        List<Object> parameters = new ArrayList<>();
+        // the same range for each of the three steps
+        for (int i = 0; i < 3; i++) {
+            parameters.add(from);
+            parameters.add(before);
+        }
+        parameters.add(UserRole.USER.name());
+
+        appendNameFilter(sql, parameters, keyword);
+        if (count != null) {
+            sql.append(" AND COALESCE(o.total, 0) ").append(comparison.sqlOperator()).append(" ?");
+            parameters.add(count);
+        }
+        appendUserOrder(sql, sortOrder);
+
+        try (Connection connection = Database.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql.toString())) {
+            Database.setParameters(statement, parameters);
+            List<UserActivityRecord> rows = new ArrayList<>();
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    rows.add(new UserActivityRecord(
+                            resultSet.getInt("user_id"),
+                            resultSet.getString("username"),
+                            resultSet.getString("full_name"),
+                            resultSet.getObject("created_at", LocalDateTime.class),
+                            resultSet.getInt("app_opens"),
+                            resultSet.getInt("chatted_with"),
+                            resultSet.getInt("chatted_groups")));
+                }
+            }
+            return rows;
+        }
+    }
+
+    /**
+     * Users who opened the app at least once, per month of one year (requirement 9).
+     * A user active in March and April counts once in each month.
+     */
+    public int[] countActiveUsersByMonth(int year) throws SQLException {
+        String sql = "SELECT MONTH(s.login_at) AS month, COUNT(DISTINCT s.user_id) AS total "
+                + "FROM user_sessions s JOIN users u ON u.user_id = s.user_id "
+                + "WHERE u.role = ? AND s.login_at >= ? AND s.login_at < ? "
+                + "GROUP BY MONTH(s.login_at)";
+        return countByMonth(sql, year);
     }
 
     /**

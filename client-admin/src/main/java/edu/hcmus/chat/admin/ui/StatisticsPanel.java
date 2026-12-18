@@ -45,9 +45,9 @@ public class StatisticsPanel extends JPanel {
         tabs.addTab("Biểu đồ đăng ký", new YearlyChartPanel(
                 "Số người đăng ký mới theo tháng", statisticsService::getMonthlyRegistrations, chartYears, true));
         tabs.addTab("Bạn bè", new FriendCountPanel(statisticsService));
-        tabs.addTab("Người dùng hoạt động", new ActiveUsersPanel());
+        tabs.addTab("Người dùng hoạt động", new ActiveUsersPanel(statisticsService));
         tabs.addTab("Biểu đồ hoạt động", new YearlyChartPanel(
-                "Số người dùng có mở ứng dụng theo tháng", DummyAdminData::getMonthlyActiveUsers, chartYears, false));
+                "Số người dùng có mở ứng dụng theo tháng", statisticsService::getMonthlyActiveUsers, chartYears, false));
         add(tabs, BorderLayout.CENTER);
     }
 

@@ -5,6 +5,7 @@ import edu.hcmus.chat.admin.dao.StatisticsDao;
 import edu.hcmus.chat.admin.dao.UserDao;
 import edu.hcmus.chat.admin.dao.UserSortOrder;
 import edu.hcmus.chat.admin.model.FriendCountRecord;
+import edu.hcmus.chat.admin.model.UserActivityRecord;
 import edu.hcmus.chat.common.model.User;
 
 import java.sql.SQLException;
@@ -54,6 +55,37 @@ public class StatisticsService {
         Integer count = AdminInput.parseCount(countText);
         try {
             return statisticsDao.findFriendCounts(keyword, comparison, count, sortOrder);
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    /**
+     * Users active between two dates, both days included, with their app opens,
+     * people chatted with and groups chatted in (requirement 8).
+     * The "=, <, >" filter compares the app open count; countText may be empty.
+     */
+    public List<UserActivityRecord> getUserActivity(String fromText, String toText, String keyword,
+                                                    CountComparison comparison, String countText,
+                                                    UserSortOrder sortOrder) throws ServiceException {
+        LocalDate from = AdminInput.parseRequiredDate(fromText, "Từ ngày");
+        LocalDate to = AdminInput.parseRequiredDate(toText, "Đến ngày");
+        AdminInput.checkRange(from, to);
+        Integer count = AdminInput.parseCount(countText);
+        try {
+            return statisticsDao.findUserActivity(from.atStartOfDay(), to.plusDays(1).atStartOfDay(), keyword,
+                    comparison, count, sortOrder);
+        } catch (SQLException e) {
+            throw ServiceException.databaseError(e);
+        }
+    }
+
+    /**
+     * Users who opened the app, per month, 12 numbers, January first (requirement 9).
+     */
+    public int[] getMonthlyActiveUsers(int year) throws ServiceException {
+        try {
+            return statisticsDao.countActiveUsersByMonth(year);
         } catch (SQLException e) {
             throw ServiceException.databaseError(e);
         }
