@@ -4,7 +4,9 @@ import edu.hcmus.chat.admin.config.AppConfig;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.util.List;
 
 /**
  * Opens JDBC connections using the settings in config.properties.
@@ -42,5 +44,24 @@ public final class Database {
             throw new SQLException(e.getMessage(), e);
         }
         return DriverManager.getConnection(url, username, password);
+    }
+
+    /**
+     * "%text%" for a LIKE search. % and _ are wildcards in LIKE, so they are
+     * escaped first: a search for "a_b" means exactly that.
+     */
+    public static String containsPattern(String text) {
+        String escaped = text.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        return "%" + escaped + "%";
+    }
+
+    /**
+     * Fills the ? placeholders in order. Used by the queries that build their
+     * WHERE part step by step, so the number of parameters changes.
+     */
+    public static void setParameters(PreparedStatement statement, List<Object> parameters) throws SQLException {
+        for (int i = 0; i < parameters.size(); i++) {
+            statement.setObject(i + 1, parameters.get(i));
+        }
     }
 }

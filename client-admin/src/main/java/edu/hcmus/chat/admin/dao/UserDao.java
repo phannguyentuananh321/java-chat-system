@@ -44,7 +44,7 @@ public class UserDao {
 
         if (keyword != null && !keyword.isBlank()) {
             sql.append(" AND (username LIKE ? OR full_name LIKE ?)");
-            String pattern = "%" + escapeLike(keyword.trim()) + "%";
+            String pattern = Database.containsPattern(keyword);
             parameters.add(pattern);
             parameters.add(pattern);
         }
@@ -62,9 +62,7 @@ public class UserDao {
 
         try (Connection connection = Database.getConnection();
              PreparedStatement statement = connection.prepareStatement(sql.toString())) {
-            for (int i = 0; i < parameters.size(); i++) {
-                statement.setObject(i + 1, parameters.get(i));
-            }
+            Database.setParameters(statement, parameters);
             List<User> users = new ArrayList<>();
             try (ResultSet resultSet = statement.executeQuery()) {
                 while (resultSet.next()) {
@@ -309,12 +307,5 @@ public class UserDao {
         } else {
             statement.setDate(index, Date.valueOf(date));
         }
-    }
-
-    /**
-     * % and _ are wildcards in LIKE; escape them so a search for "a_b" means exactly that.
-     */
-    private static String escapeLike(String text) {
-        return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 }
