@@ -218,8 +218,9 @@ public class UserDao {
 
     /**
      * Part of a bigger transaction, so it uses the caller's connection.
+     * Also used by SpamReportDao when a report leads to a lock.
      */
-    private void closeOpenSessions(Connection connection, int userId) throws SQLException {
+    static void closeOpenSessions(Connection connection, int userId) throws SQLException {
         String sql = "UPDATE user_sessions SET logout_at = CURRENT_TIMESTAMP WHERE user_id = ? AND logout_at IS NULL";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setInt(1, userId);
