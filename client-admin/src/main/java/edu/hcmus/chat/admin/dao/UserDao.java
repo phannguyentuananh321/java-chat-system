@@ -74,6 +74,47 @@ public class UserDao {
     }
 
     /**
+     * Normal users (not admins) who registered inside a time range (admin requirement 5).
+     *
+     * @param from    registered at or after this time
+     * @param before  registered strictly before this time
+     * @param keyword part of the username or full name; null or blank means no filter
+     */
+    public List<User> findNewUsers(LocalDateTime from, LocalDateTime before, String keyword,
+                                   UserSortOrder sortOrder) throws SQLException {
+        StringBuilder sql = new StringBuilder("SELECT " + USER_COLUMNS + " FROM users "
+                + "WHERE deleted_at IS NULL AND role = ? AND created_at >= ? AND created_at < ?");
+        List<Object> parameters = new ArrayList<>();
+        parameters.add(UserRole.USER.name());
+        parameters.add(from);
+        parameters.add(before);
+
+        if (keyword != null && !keyword.isBlank()) {
+            sql.append(" AND (username LIKE ? OR full_name LIKE ?)");
+            String pattern = Database.containsPattern(keyword);
+            parameters.add(pattern);
+            parameters.add(pattern);
+        }
+        if (sortOrder == UserSortOrder.CREATED_NEWEST) {
+            sql.append(" ORDER BY created_at DESC, user_id DESC");
+        } else {
+            sql.append(" ORDER BY full_name ASC, username ASC");
+        }
+
+        try (Connection connection = Database.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql.toString())) {
+            Database.setParameters(statement, parameters);
+            List<User> users = new ArrayList<>();
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    users.add(readUser(resultSet));
+                }
+            }
+            return users;
+        }
+    }
+
+    /**
      * Returns null when the user does not exist or was deleted.
      */
     public User findById(int userId) throws SQLException {
