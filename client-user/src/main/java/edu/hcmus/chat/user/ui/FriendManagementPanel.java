@@ -481,6 +481,11 @@ public class FriendManagementPanel extends JPanel {
     }
 
     private void openCreateGroupWith(int preselectedUserId) {
+        Integer currentUserId = SessionContext.currentUserId();
+        if (currentUserId != null && preselectedUserId == currentUserId) {
+            showMessage("Không thể tạo nhóm với chính tài khoản của bạn.", "Cảnh báo", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
         Frame owner = (Frame) SwingUtilities.getWindowAncestor(this);
         CreateGroupDialog dialog = new CreateGroupDialog(owner);
         dialog.selectUser(preselectedUserId);

@@ -202,13 +202,48 @@ public class CreateGroupDialog extends JDialog {
 
     /** Pre-checks one user (entry point from the online list / search results). */
     public void selectUser(int userId) {
+        if (selectUserInTable(userId)) {
+            return;
+        }
+        // Not in the loaded friends list (a stranger found by search): add the
+        // row checked so "find -> create group" works in one step (rubric 9).
+        try {
+            var matches = friendService.searchUsers("").stream()
+                    .filter(user -> user.userId() == userId)
+                    .toList();
+            if (!matches.isEmpty()) {
+                var user = matches.get(0);
+                friendsTableModel.addRow(new Object[]{Boolean.TRUE, user.userId(), user.fullName(), user.email()});
+                return;
+            }
+        } catch (IllegalStateException ignored) {
+            // Fall through to the username lookup below.
+        }
+        try (var connection = edu.hcmus.chat.user.dao.DatabaseConnection.getConnection();
+             var stmt = connection.prepareStatement(
+                     "SELECT user_id, username, full_name, email FROM users "
+                             + "WHERE user_id = ? AND deleted_at IS NULL")) {
+            stmt.setInt(1, userId);
+            try (var rs = stmt.executeQuery()) {
+                if (rs.next()) {
+                    friendsTableModel.addRow(new Object[]{
+                            Boolean.TRUE, rs.getInt("user_id"), rs.getString("full_name"), rs.getString("email")});
+                }
+            }
+        } catch (Exception e) {
+            System.err.println("Không tải được người dùng đã chọn cho hộp thoại tạo nhóm: " + e.getMessage());
+        }
+    }
+
+    private boolean selectUserInTable(int userId) {
         for (int row = 0; row < friendsTableModel.getRowCount(); row++) {
             Object value = friendsTableModel.getValueAt(row, 1);
             if (value instanceof Number number && number.intValue() == userId) {
                 friendsTableModel.setValueAt(Boolean.TRUE, row, 0);
-                return;
+                return true;
             }
         }
+        return false;
     }
 
     private void handleSearchAdd(JTextField searchField) {
