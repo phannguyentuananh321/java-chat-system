@@ -1,11 +1,16 @@
 package edu.hcmus.chat.admin.ui;
 
-import edu.hcmus.chat.common.model.MemberRole;
+import edu.hcmus.chat.admin.dao.GroupSortOrder;
+import edu.hcmus.chat.admin.model.GroupMemberRecord;
+import edu.hcmus.chat.admin.model.GroupRecord;
+import edu.hcmus.chat.admin.service.GroupService;
+import edu.hcmus.chat.admin.service.ServiceException;
 import edu.hcmus.chat.common.ui.Theme;
 
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -21,13 +26,26 @@ public class GroupManagementPanel extends JPanel {
     private static final String[] MEMBER_COLUMNS = {"Tên đăng nhập", "Họ và tên", "Vai trò"};
     private static final String[] ADMIN_COLUMNS = {"Tên đăng nhập", "Họ và tên"};
 
+    private final GroupService groupService;
+
     private DefaultTableModel groupTableModel;
     private DefaultTableModel memberTableModel;
     private DefaultTableModel adminTableModel;
     private JTable groupTable;
+    private JTextField searchField;
+    private JComboBox<String> sortComboBox;
     private JLabel selectedGroupLabel;
+    private JLabel countLabel;
+
+    // Rows currently in the group table, same order, so a selected row maps to a group
+    private List<GroupRecord> shownGroups = new ArrayList<>();
 
     public GroupManagementPanel() {
+        this(new GroupService());
+    }
+
+    public GroupManagementPanel(GroupService groupService) {
+        this.groupService = groupService;
         initUI();
         loadGroups();
     }
@@ -50,18 +68,28 @@ public class GroupManagementPanel extends JPanel {
     private JPanel createGroupListCard() {
         JPanel card = AdminUi.createCard();
 
-        // V1: filter and sort are layout only
         JPanel filterBar = AdminUi.createFilterBar();
-        filterBar.add(AdminUi.createTextField("Tên nhóm", 12));
+        searchField = AdminUi.createTextField("Tên nhóm", 12);
+        sortComboBox = AdminUi.createComboBox("Tên nhóm (A-Z)", "Ngày tạo (mới nhất)");
+        JButton filterButton = Theme.createPrimaryButton("Lọc");
+
+        searchField.addActionListener(e -> loadGroups());
+        sortComboBox.addActionListener(e -> loadGroups());
+        filterButton.addActionListener(e -> loadGroups());
+
+        filterBar.add(searchField);
         filterBar.add(AdminUi.createLabel("Sắp xếp"));
-        filterBar.add(AdminUi.createComboBox("Tên nhóm", "Ngày tạo"));
-        filterBar.add(Theme.createPrimaryButton("Lọc"));
+        filterBar.add(sortComboBox);
+        filterBar.add(filterButton);
         card.add(filterBar, BorderLayout.NORTH);
 
         groupTableModel = AdminUi.createReadOnlyModel(GROUP_COLUMNS);
         groupTable = AdminUi.createTable(groupTableModel);
         AdminUi.setColumnWidths(groupTable, 30, 140, 80, 90, 85);
         card.add(AdminUi.createTableScrollPane(groupTable), BorderLayout.CENTER);
+
+        countLabel = AdminUi.createCountLabel();
+        card.add(countLabel, BorderLayout.SOUTH);
 
         // Picking a group on the left fills the member tables on the right.
         // getValueIsAdjusting() is true while the mouse is still dragging, skip those.
@@ -94,17 +122,29 @@ public class GroupManagementPanel extends JPanel {
     }
 
     private void loadGroups() {
+        GroupSortOrder sortOrder = sortComboBox.getSelectedIndex() == 1
+                ? GroupSortOrder.CREATED_NEWEST
+                : GroupSortOrder.TITLE;
+        try {
+            shownGroups = groupService.getGroups(searchField.getText(), sortOrder);
+        } catch (ServiceException e) {
+            AdminUi.showError(this, e);
+            return;
+        }
+
+        // Clearing the table also clears the selection, which empties the member side
         groupTableModel.setRowCount(0);
-        for (DummyAdminData.GroupRecord group : DummyAdminData.getGroups()) {
+        for (GroupRecord group : shownGroups) {
             groupTableModel.addRow(new Object[]{
                     group.conversationId(),
                     group.title(),
-                    DummyAdminData.getGroupMembers(group.conversationId()).size(),
+                    group.memberCount(),
                     group.createdByUsername(),
                     AdminFormat.date(group.createdAt())
             });
         }
-        if (groupTableModel.getRowCount() > 0) {
+        countLabel.setText(shownGroups.size() + " nhóm");
+        if (!shownGroups.isEmpty()) {
             groupTable.setRowSelectionInterval(0, 0);
         }
     }
@@ -118,19 +158,26 @@ public class GroupManagementPanel extends JPanel {
             selectedGroupLabel.setText("Chọn một nhóm để xem thành viên");
             return;
         }
-        int conversationId = (int) groupTableModel.getValueAt(row, 0);
-        selectedGroupLabel.setText(groupTableModel.getValueAt(row, 1).toString());
+        GroupRecord group = shownGroups.get(row);
+        selectedGroupLabel.setText(group.title());
 
-        List<DummyAdminData.GroupMemberRecord> members = DummyAdminData.getGroupMembers(conversationId);
-        for (DummyAdminData.GroupMemberRecord member : members) {
+        List<GroupMemberRecord> members;
+        try {
+            members = groupService.getMembers(group.conversationId());
+        } catch (ServiceException e) {
+            AdminUi.showError(this, e);
+            return;
+        }
+
+        for (GroupMemberRecord member : members) {
             memberTableModel.addRow(new Object[]{
                     member.username(),
                     member.fullName(),
                     AdminFormat.memberRole(member.role())
             });
-            if (member.role() == MemberRole.ADMIN) {
-                adminTableModel.addRow(new Object[]{member.username(), member.fullName()});
-            }
+        }
+        for (GroupMemberRecord admin : groupService.getAdmins(members)) {
+            adminTableModel.addRow(new Object[]{admin.username(), admin.fullName()});
         }
     }
 }
