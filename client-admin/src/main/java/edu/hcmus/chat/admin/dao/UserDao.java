@@ -44,7 +44,7 @@ public class UserDao {
 
         if (keyword != null && !keyword.isBlank()) {
             sql.append(" AND (username LIKE ? OR full_name LIKE ?)");
-            String pattern = "%" + escapeLike(keyword.trim()) + "%";
+            String pattern = Database.containsPattern(keyword);
             parameters.add(pattern);
             parameters.add(pattern);
         }
@@ -62,9 +62,48 @@ public class UserDao {
 
         try (Connection connection = Database.getConnection();
              PreparedStatement statement = connection.prepareStatement(sql.toString())) {
-            for (int i = 0; i < parameters.size(); i++) {
-                statement.setObject(i + 1, parameters.get(i));
+            Database.setParameters(statement, parameters);
+            List<User> users = new ArrayList<>();
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    users.add(readUser(resultSet));
+                }
             }
+            return users;
+        }
+    }
+
+    /**
+     * Normal users (not admins) who registered inside a time range (admin requirement 5).
+     *
+     * @param from    registered at or after this time
+     * @param before  registered strictly before this time
+     * @param keyword part of the username or full name; null or blank means no filter
+     */
+    public List<User> findNewUsers(LocalDateTime from, LocalDateTime before, String keyword,
+                                   UserSortOrder sortOrder) throws SQLException {
+        StringBuilder sql = new StringBuilder("SELECT " + USER_COLUMNS + " FROM users "
+                + "WHERE deleted_at IS NULL AND role = ? AND created_at >= ? AND created_at < ?");
+        List<Object> parameters = new ArrayList<>();
+        parameters.add(UserRole.USER.name());
+        parameters.add(from);
+        parameters.add(before);
+
+        if (keyword != null && !keyword.isBlank()) {
+            sql.append(" AND (username LIKE ? OR full_name LIKE ?)");
+            String pattern = Database.containsPattern(keyword);
+            parameters.add(pattern);
+            parameters.add(pattern);
+        }
+        if (sortOrder == UserSortOrder.CREATED_NEWEST) {
+            sql.append(" ORDER BY created_at DESC, user_id DESC");
+        } else {
+            sql.append(" ORDER BY full_name ASC, username ASC");
+        }
+
+        try (Connection connection = Database.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql.toString())) {
+            Database.setParameters(statement, parameters);
             List<User> users = new ArrayList<>();
             try (ResultSet resultSet = statement.executeQuery()) {
                 while (resultSet.next()) {
@@ -220,8 +259,9 @@ public class UserDao {
 
     /**
      * Part of a bigger transaction, so it uses the caller's connection.
+     * Also used by SpamReportDao when a report leads to a lock.
      */
-    private void closeOpenSessions(Connection connection, int userId) throws SQLException {
+    static void closeOpenSessions(Connection connection, int userId) throws SQLException {
         String sql = "UPDATE user_sessions SET logout_at = CURRENT_TIMESTAMP WHERE user_id = ? AND logout_at IS NULL";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setInt(1, userId);
@@ -309,12 +349,5 @@ public class UserDao {
         } else {
             statement.setDate(index, Date.valueOf(date));
         }
-    }
-
-    /**
-     * % and _ are wildcards in LIKE; escape them so a search for "a_b" means exactly that.
-     */
-    private static String escapeLike(String text) {
-        return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 }

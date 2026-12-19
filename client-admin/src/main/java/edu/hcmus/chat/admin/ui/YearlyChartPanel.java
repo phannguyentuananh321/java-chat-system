@@ -1,11 +1,12 @@
 package edu.hcmus.chat.admin.ui;
 
+import edu.hcmus.chat.admin.service.ServiceException;
 import edu.hcmus.chat.admin.ui.components.MonthlyBarChart;
 import edu.hcmus.chat.common.ui.Theme;
 
 import javax.swing.*;
 import java.awt.*;
-import java.util.function.IntFunction;
+import java.util.List;
 
 /**
  * Tab: pick a year, see a 12-month bar chart for it (admin requirements 6 and 9).
@@ -20,17 +21,29 @@ import java.util.function.IntFunction;
  */
 public class YearlyChartPanel extends JPanel {
 
+    /**
+     * Where the numbers come from, e.g. statisticsService::getMonthlyRegistrations.
+     */
+    public interface MonthlyData {
+        int[] load(int year) throws ServiceException;
+    }
+
     private final String chartTitle;
-    private final IntFunction<int[]> monthlyDataSource;
+    private final MonthlyData monthlyData;
+    private final List<Integer> years;
     private final boolean showYearTotal;
 
     private final MonthlyBarChart chart = new MonthlyBarChart();
     private JComboBox<Integer> yearComboBox;
     private JLabel totalLabel;
 
-    public YearlyChartPanel(String chartTitle, IntFunction<int[]> monthlyDataSource, boolean showYearTotal) {
+    /**
+     * @param years the years in the picker, newest first (the first one is shown at start)
+     */
+    public YearlyChartPanel(String chartTitle, MonthlyData monthlyData, List<Integer> years, boolean showYearTotal) {
         this.chartTitle = chartTitle;
-        this.monthlyDataSource = monthlyDataSource;
+        this.monthlyData = monthlyData;
+        this.years = years;
         this.showYearTotal = showYearTotal;
         initUI();
         showSelectedYear();
@@ -51,10 +64,10 @@ public class YearlyChartPanel extends JPanel {
 
         yearComboBox = new JComboBox<>();
         yearComboBox.setFont(Theme.FONT_REGULAR);
-        for (int year : DummyAdminData.getChartYears()) {
+        for (int year : years) {
             yearComboBox.addItem(year);
         }
-        // Unlike the filters, this one is wired: changing the year redraws the chart
+        // Changing the year redraws the chart right away
         yearComboBox.addActionListener(e -> showSelectedYear());
 
         JPanel yearPicker = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
@@ -66,7 +79,7 @@ public class YearlyChartPanel extends JPanel {
         add(topBar, BorderLayout.NORTH);
         add(chart, BorderLayout.CENTER);
 
-        totalLabel = new JLabel();
+        totalLabel = new JLabel(" ");
         totalLabel.setFont(Theme.FONT_BOLD);
         totalLabel.setForeground(Theme.TEXT_MUTED);
         totalLabel.setVisible(showYearTotal);
@@ -74,8 +87,18 @@ public class YearlyChartPanel extends JPanel {
     }
 
     private void showSelectedYear() {
-        int year = (Integer) yearComboBox.getSelectedItem();
-        int[] monthlyValues = monthlyDataSource.apply(year);
+        Integer year = (Integer) yearComboBox.getSelectedItem();
+        if (year == null) {
+            return;
+        }
+        int[] monthlyValues;
+        try {
+            monthlyValues = monthlyData.load(year);
+        } catch (ServiceException e) {
+            chart.setValues(new int[12]);
+            AdminUi.showError(this, e);
+            return;
+        }
         chart.setValues(monthlyValues);
 
         int total = 0;

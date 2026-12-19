@@ -6,6 +6,7 @@ import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableColumnModel;
 import java.awt.*;
+import java.time.LocalDate;
 
 /**
  * Builds the pieces every admin screen repeats: page header, card, filter bar
@@ -73,10 +74,36 @@ public final class AdminUi {
 
     /**
      * Plain text field for dates. A real date picker is not part of Swing,
-     * so the admin types dd/MM/yyyy (parsed later, when filters are wired).
+     * so the admin types dd/MM/yyyy (the service checks and parses it).
      */
     public static JTextField createDateField() {
         return createTextField("dd/MM/yyyy", 8);
+    }
+
+    /**
+     * Same as createDateField, but already filled in (e.g. the first day of the year).
+     */
+    public static JTextField createDateField(LocalDate initialDate) {
+        JTextField field = createDateField();
+        field.setText(AdminFormat.date(initialDate));
+        return field;
+    }
+
+    /**
+     * Small grey "N rows" line under a table.
+     */
+    public static JLabel createCountLabel() {
+        JLabel label = new JLabel(" ");
+        label.setFont(Theme.FONT_SMALL);
+        label.setForeground(Theme.TEXT_MUTED);
+        return label;
+    }
+
+    /**
+     * Service messages are already readable Vietnamese, so they are shown as they are.
+     */
+    public static void showError(Component parent, Exception e) {
+        JOptionPane.showMessageDialog(parent, e.getMessage(), "Lỗi", JOptionPane.ERROR_MESSAGE);
     }
 
     public static JComboBox<String> createComboBox(String... items) {

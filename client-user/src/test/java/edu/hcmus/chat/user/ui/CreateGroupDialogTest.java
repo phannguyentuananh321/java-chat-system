@@ -89,6 +89,29 @@ class CreateGroupDialogTest {
                 "selecting the plain radio must switch the creation mode");
     }
 
+    @Test
+    void selectUserAddsStrangerRowChecked() throws Exception {
+        dialog = callOnEdt(() -> new CreateGroupDialog(null, new FakeChatService(), friendService));
+        JTable table = callOnEdt(() -> findComponent(dialog.getContentPane(), JTable.class));
+        DefaultTableModel model = callOnEdt(() -> (DefaultTableModel) table.getModel());
+        int rowsBefore = callOnEdt(model::getRowCount);
+
+        runOnEdt(() -> dialog.selectUser(10)); // Dave: found via search, not a loaded friend
+
+        assertEquals(rowsBefore + 1, callOnEdt(model::getRowCount),
+                "selecting a stranger must add their row instead of silently doing nothing");
+        boolean daveChecked = callOnEdt(() -> {
+            for (int row = 0; row < model.getRowCount(); row++) {
+                Object id = model.getValueAt(row, 1);
+                if (id instanceof Number number && number.intValue() == 10) {
+                    return Boolean.TRUE.equals(model.getValueAt(row, 0));
+                }
+            }
+            return false;
+        });
+        assertTrue(daveChecked, "the stranger's row must be pre-checked for group creation");
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private static <T> T callOnEdt(Callable<T> task) throws Exception {
